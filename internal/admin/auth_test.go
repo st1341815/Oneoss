@@ -206,3 +206,27 @@ func TestEndpoint(t *testing.T) {
 		}
 	})
 }
+
+// OSS_PUBLIC_ENDPOINT 必须真正生效：此前 config 读了但 endpoint()
+// 只查数据库设置，导致这个环境变量完全无效。
+func TestEndpointEnvOverrides(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Default()
+	cfg.Port = 9100
+	cfg.PublicEndpoint = "https://s3.example.com"
+	a := &Admin{Cfg: cfg, Store: st, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+	req.Host = "192.168.1.10:9101"
+	if got := a.endpoint(req); got != "https://s3.example.com" {
+		t.Fatalf("env 应优先于 Host，实际 %s", got)
+	}
+	if got := a.publicEndpoint(); got != "https://s3.example.com" {
+		t.Fatalf("publicEndpoint() 应返回 env 值，实际 %s", got)
+	}
+}

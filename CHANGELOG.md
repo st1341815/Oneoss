@@ -2,6 +2,15 @@
 
 本项目的版本号与提交信息严格对应：每个改动都带版本号，不产生无版本的中间产物。
 
+## v1.0.4 · 修复 OSS_PUBLIC_ENDPOINT 从未生效
+
+`config.PublicEndpoint` 从环境变量读到了，但 `endpoint()` 只查
+数据库里的 `settings.PublicEndpoint`，两者从未接通——这个环境变量
+实际上完全无效。
+
+- `endpoint()` / `publicEndpoint()`：环境变量优先于运行时设置
+- 分享链接、概览页字段统一走 `publicEndpoint()`
+
 ## v1.0.3 · 修复 Docker 版 Endpoint 显示容器内网地址
 
 容器里 `lanIPv4()` 探测到的是自己的 veth 地址（如 `172.25.0.2`），

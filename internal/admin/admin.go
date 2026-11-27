@@ -381,7 +381,6 @@ func (a *Admin) handleOverview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	settings, _ := a.Store.Settings()
 	buckets, _ := a.Store.ListBuckets()
 	keys, _ := a.Store.ListKeys()
 	enabled := 0
@@ -401,7 +400,7 @@ func (a *Admin) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"gatewayPrefix":  a.Cfg.GatewayPrefix,
 		"deployment":     a.Cfg.Deployment(),
 		"endpoint":       a.endpoint(r),
-		"publicEndpoint": settings.PublicEndpoint,
+		"publicEndpoint": a.publicEndpoint(),
 		"lanAddresses":   a.lanAddresses(),
 		"stats": map[string]any{
 			"buckets":      stats.Buckets,
@@ -1150,8 +1149,7 @@ func (a *Admin) presign(w http.ResponseWriter, r *http.Request, bucket, key, met
 	}
 	base := endpoint
 	if base == "" {
-		settings, _ := a.Store.Settings()
-		base = settings.PublicEndpoint
+		base = a.publicEndpoint()
 	}
 	if base == "" {
 		base = a.endpoint(r)
@@ -1168,6 +1166,15 @@ func (a *Admin) presign(w http.ResponseWriter, r *http.Request, bucket, key, met
 // public endpoint wins; otherwise the console shows the NAS LAN address on the
 // S3 port, because the browser host is the gateway domain which does not serve
 // the S3 listener. The S3 API is plain HTTP unless a reverse proxy fronts it.
+// publicEndpoint 返回生效的对外地址（env 优先于运行时设置）。
+func (a *Admin) publicEndpoint() string {
+	if a.Cfg.PublicEndpoint != "" {
+		return a.Cfg.PublicEndpoint
+	}
+	settings, _ := a.Store.Settings()
+	return settings.PublicEndpoint
+}
+
 // lanAddresses 返回可供展示的局域网地址。
 //
 // 容器里的网卡地址（172.17-31.x）只有宿主机和同网络容器能访问，
@@ -1208,6 +1215,10 @@ func isLoopbackHost(h string) bool {
 // 容器里的 lanIPv4() 探测到的是容器自己的 veth（172.17-31.x），
 // 局域网其他设备访问不了；此时用浏览器请求里的 Host 才正确。
 func (a *Admin) endpoint(r *http.Request) string {
+	// 环境变量是部署时显式声明的对外地址，优先级高于管理端里改的运行时设置。
+	if a.Cfg.PublicEndpoint != "" {
+		return a.Cfg.PublicEndpoint
+	}
 	settings, _ := a.Store.Settings()
 	if settings.PublicEndpoint != "" {
 		return settings.PublicEndpoint

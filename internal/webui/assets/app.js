@@ -316,7 +316,7 @@
             <button class="icon-btn" data-act="help" title="开发文档">${icon("book")}</button>
             <div class="user-chip">
               <div class="avatar">${esc(initial)}</div>
-              <div class="user-meta"><b>${esc(name)}</b><span>${s.devMode ? "开发模式" : "飞牛管理员"}</span></div>
+              <div class="user-meta"><b>${esc(name)}</b><span>${s.via === "basic" ? "管理员" : s.via === "bearer" ? "Token 访问" : s.via === "gateway" ? "飞牛管理员" : "未认证"}</span></div>
             </div>
           </div>
         </header>
@@ -1922,12 +1922,17 @@ const url = await getSignedUrl(
       ]);
       state.session = session;
       state.overview = overview;
-      if (!session.gateway) {
-        renderGate("请从飞牛桌面打开", "管理端仅允许通过飞牛统一网关访问。请回到飞牛 fnOS 桌面，点击“轻量对象存储”图标进入。", "gateway_required");
+      // authed 是服务端认证结果：basic / token 模式下浏览器已弹窗，
+      // 正常不会走到这里；gateway 模式下缺 X-Trim-* 头才会。
+      if (!session.authed) {
+        const hint = session.via === "gateway" || !session.via
+          ? "管理端仅允许通过飞牛统一网关访问。请回到飞牛 fnOS 桌面，点击“轻量对象存储”图标进入。"
+          : "请输入管理端账号密码后重试。";
+        renderGate("需要认证", hint, "unauthorized");
         return;
       }
       if (!session.isAdmin) {
-        renderGate("需要飞牛管理员权限", "当前账号不是管理员，无法管理对象存储。请使用管理员账号登录飞牛后重试。", "admin_required");
+        renderGate("需要管理员权限", "当前账号不是管理员，无法管理对象存储。", "admin_required");
         return;
       }
       renderShell();

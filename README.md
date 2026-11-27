@@ -1,12 +1,16 @@
-# fnOS 轻量对象存储（fnos-oss）
+# oneoss · 单人对象存储
 
-[![Release](https://img.shields.io/github/v/release/Contribuv/fnos-oss?label=release&color=3b7bff)](https://github.com/Contribuv/fnos-oss/releases)
-[![Platform](https://img.shields.io/badge/platform-x86%20%7C%20arm-4d8dff)](#安装)
-[![Go](https://img.shields.io/badge/go-1.26%2B-00add8?logo=go&logoColor=white)](https://go.dev/)
-[![fnOS](https://img.shields.io/badge/fnOS-1.2.0%2B-1f2937)](#安装)
-[![Downloads](https://img.shields.io/github/downloads/Contribuv/fnos-oss/total?label=downloads&color=33c38c)](https://github.com/Contribuv/fnos-oss/releases)
+[![Platform](https://img.shields.io/badge/platform-amd64%20%7C%20arm64-4d8dff)](#安装)
+[![Go](https://img.shields.io/badge/go-1.25%2B-00add8?logo=go&logoColor=white)](https://go.dev/)
+[![Docker](https://img.shields.io/badge/docker-compose-2496ed?logo=docker&logoColor=white)](#安装)
 
-一个可安装到飞牛 fnOS 的单机 S3 兼容对象存储。后端是单个 Go 二进制，管理端内嵌在二进制中、通过飞牛统一网关访问；S3 API 使用独立 TCP 端口，供 rclone、AWS CLI、boto3 等客户端连接。
+> **Forked from [Contribuv/fnos-oss](https://github.com/Contribuv/fnos-oss) v1.0.20**
+> 上游是面向飞牛 fnOS 的应用包；oneoss 在它基础上做了 Docker 化改造，定位为**单人自用**的轻量对象存储。
+> 相对上游的变化见 [CHANGELOG.md](CHANGELOG.md)。
+
+一个可以 `docker compose up -d` 起起来、也可以装成飞牛 .fpk 的单机 S3 兼容对象存储。后端是单个 Go 二进制（约 8 MB），管理端内嵌在二进制中；S3 API 使用独立 TCP 端口，供 rclone、AWS CLI、boto3 等客户端连接。
+
+**核心差异：对象就是真实文件。** 把 NAS 上的目录绑成存储桶后，S3 写入的对象直接以普通文件形式落在该目录里——文件管理器能看、SMB 能共享、备份脚本能直接读，不需要任何客户端。
 
 已提供开源的 [Typecho 对象存储插件](https://github.com/Contribuv/Typecho-fnos-oss)，可以把博客附件直接写入本服务；其他博客、图床或业务系统也可以按开发文档自行对接（标准的 S3 SigV4 + path-style 即可）。
 
@@ -35,7 +39,7 @@
 
 | 通道 | 地址 | 说明 |
 | --- | --- | --- |
-| 管理端 | `/app/fnos-oss` | 只能从飞牛桌面/飞牛统一网关进入，校验 `X-Trim-*` 登录态，仅管理员可用 |
+| 管理端 | `/app/oneoss` | 只能从飞牛桌面/飞牛统一网关进入，校验 `X-Trim-*` 登录态，仅管理员可用 |
 | S3 API | `http://NAS_IP:<端口>` | 供 S3 客户端使用，采用 path-style：`http://NAS_IP:9100/桶名/对象键` |
 
 > **重要：TCP 端口不经过飞牛登录校验。**
@@ -66,12 +70,12 @@ FNPACK=/usr/local/bin/fnpack ./build.sh
 
 输出位于 `dist/`：
 
-- `fnos-oss_1.0.20_x86.fpk` — 供 x86_64 设备安装
-- `fnos-oss_1.0.20_arm.fpk` — 供 ARM64 设备安装
+- `oneoss_1.0.0_x86.fpk` — 供 x86_64 设备安装
+- `oneoss_1.0.0_arm.fpk` — 供 ARM64 设备安装
 
 应用包含 Linux 原生二进制，飞牛要求 `manifest` 的 `platform` 与实际架构一致（只接受 `x86` / `arm` / `all`，其中 `all` 仅适用于不含架构相关二进制的包），因此同时支持两种设备的方式是**同一版本打两个包**：`pack/manifest` 保留模板值 `platform=x86`，构建脚本在每个架构的暂存目录里把它改写为对应架构，源文件本身不被修改。应用上架或发布时请同时上传两份包，或让 ARM 用户下载 `_arm.fpk`。
 
-Windows 没有 POSIX 权限位，`fnpack` 会把包内文件打成 `0666`。两个构建脚本都会在打包后自动运行 `tools/fixfpk`，把 `cmd/*` 与 `app/fnososs` 修正为 `0755`、其余文件修正为 `0644`，因此在 Windows 上构建的包也可以直接安装，无需回到 Linux 重新打包。
+Windows 没有 POSIX 权限位，`fnpack` 会把包内文件打成 `0666`。两个构建脚本都会在打包后自动运行 `tools/fixfpk`，把 `cmd/*` 与 `app/oneoss` 修正为 `0755`、其余文件修正为 `0644`，因此在 Windows 上构建的包也可以直接安装，无需回到 Linux 重新打包。
 
 ## 安装
 
@@ -101,7 +105,7 @@ Addressing      Path style（必须）
 rclone 示例：
 
 ```ini
-[fnos-oss]
+[oneoss]
 type = s3
 provider = Other
 access_key_id = <Access Key>
@@ -112,8 +116,8 @@ force_path_style = true
 ```
 
 ```bash
-rclone lsd fnos-oss:
-rclone copy ./data fnos-oss:mybucket/data
+rclone lsd oneoss:
+rclone copy ./data oneoss:mybucket/data
 ```
 
 AWS CLI 示例：
@@ -146,7 +150,7 @@ aws --endpoint-url http://NAS_IP:9100 s3 ls
 
 `meta.db` 里的密钥是明文存储的，桶、密钥、对象索引都可以随数据目录整体搬走。绑定到飞牛文件夹的桶例外：它记录的是**旧机器的绝对路径**，需要在新机器上重新指向。
 
-1. 旧机停止应用，打包 `TRIM_PKGVAR/data`（SSH：`sudo tar -C /volX/@appdata/fnos-oss -czf /tmp/oss-data.tgz data`）。
+1. 旧机停止应用，打包 `TRIM_PKGVAR/data`（SSH：`sudo tar -C /volX/@appdata/oneoss -czf /tmp/oss-data.tgz data`）。
 2. 新机安装同版本并启动一次，让它建好 `TRIM_PKGVAR`、`TRIM_PKGETC` 和专用应用用户。
 3. 新机停止应用，把备份解压覆盖到 `TRIM_PKGVAR/data`，然后修正属主：
    ```bash
@@ -167,7 +171,7 @@ OSS_DEV=1 go run ./cmd/ossd \
 ```
 
 - `OSS_DEV=1` 且请求来自 loopback 时，管理端视为开发管理员。
-- 开发时访问 `http://127.0.0.1:19101/app/fnos-oss/`，与前端 `<base href="/app/fnos-oss/">` 保持一致。
+- 开发时访问 `http://127.0.0.1:19101/`，前端 `<base href="/">`；fpk 版挂在 `/app/oneoss/` 时由服务端注入前缀。
 - 相关环境变量：`OSS_PORT`、`OSS_SOCKET`、`OSS_DATA_DIR`、`OSS_GATEWAY_PREFIX`、`OSS_REGION`、`OSS_LOG_LEVEL`、`OSS_ADMIN_ADDR`。
 
 测试：

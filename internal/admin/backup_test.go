@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"fnososs/internal/store"
+	"oneoss/internal/store"
 )
 
 func TestBackupMetaSnapshot(t *testing.T) {

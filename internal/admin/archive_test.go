@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"fnososs/internal/config"
-	"fnososs/internal/store"
+	"oneoss/internal/config"
+	"oneoss/internal/store"
 )
 
 // archiveAdmin builds an admin console over a real store so the zip endpoint is

@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"fnososs/internal/store"
+	"oneoss/internal/store"
 )
 
 type AccessLog struct {

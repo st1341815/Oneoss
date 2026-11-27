@@ -80,7 +80,7 @@ try {
         $env:GOARCH = $goarch
         $env:CGO_ENABLED = "0"
         $binary = Join-Path $stage "app/fnososs"
-        & go build -trimpath -ldflags "-s -w -X fnososs/internal/version.Version=$Version" -o $binary ./cmd/ossd
+        & go build -trimpath -ldflags "-s -w -X oneoss/internal/version.Version=$Version" -o $binary ./cmd/ossd
         if ($LASTEXITCODE -ne 0) { throw "go build 失败：linux/$goarch" }
 
         $manifestPath = Join-Path $stage "manifest"

@@ -46,7 +46,7 @@ for pair in ${ARCHS:-amd64:x86 arm64:arm}; do
 
     echo "==> 编译 linux/$GOARCH_NAME"
     CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH_NAME" go build -trimpath \
-        -ldflags "-s -w -X fnososs/internal/version.Version=$VERSION" \
+        -ldflags "-s -w -X oneoss/internal/version.Version=$VERSION" \
         -o "$STAGE/app/fnososs" ./cmd/ossd
 
     sed -i "s/^platform[[:space:]]*=.*/platform=$PKG_ARCH/" "$STAGE/manifest"

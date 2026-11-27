@@ -1,4 +1,4 @@
-module fnososs
+module oneoss
 
 go 1.25.0
 

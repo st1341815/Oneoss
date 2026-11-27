@@ -21,12 +21,12 @@ import (
 	"sync"
 	"time"
 
-	"fnososs/internal/config"
-	"fnososs/internal/s3"
-	"fnososs/internal/store"
-	"fnososs/internal/trimapi"
-	"fnososs/internal/version"
-	"fnososs/internal/webui"
+	"oneoss/internal/config"
+	"oneoss/internal/s3"
+	"oneoss/internal/store"
+	"oneoss/internal/trimapi"
+	"oneoss/internal/version"
+	"oneoss/internal/webui"
 )
 
 type Activity struct {

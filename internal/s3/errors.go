@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"fnososs/internal/store"
+	"oneoss/internal/store"
 )
 
 type APIError struct {

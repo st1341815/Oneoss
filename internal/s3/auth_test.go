@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"fnososs/internal/store"
+	"oneoss/internal/store"
 )
 
 func newTestServer(t *testing.T) (*Server, store.APIKey) {

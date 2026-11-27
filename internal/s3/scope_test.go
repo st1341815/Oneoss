@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"fnososs/internal/store"
+	"oneoss/internal/store"
 )
 
 func scopedRequest(t *testing.T, s *Server, key store.APIKey, method, path, body string) *http.Request {

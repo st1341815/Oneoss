@@ -15,11 +15,11 @@ import (
 	"syscall"
 	"time"
 
-	"fnososs/internal/admin"
-	"fnososs/internal/config"
-	"fnososs/internal/s3"
-	"fnososs/internal/store"
-	"fnososs/internal/version"
+	"oneoss/internal/admin"
+	"oneoss/internal/config"
+	"oneoss/internal/s3"
+	"oneoss/internal/store"
+	"oneoss/internal/version"
 )
 
 func main() {

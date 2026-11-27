@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -62,10 +63,9 @@ func main() {
 	}
 	defer st.Close()
 
-	if key, created, err := st.EnsureDefaultKey(); err != nil {
-		logger.Error("ensure default access key", "error", err)
-	} else if created {
-		logger.Info("created default access key; open the admin console to view the secret", "accessKey", key.AccessKey)
+	if err := bootstrapKey(st, cfg, logger); err != nil {
+		logger.Error("引导访问密钥失败", "error", err)
+		os.Exit(1)
 	}
 
 	started := time.Now()
@@ -200,4 +200,35 @@ func dirOf(p string) string {
 		return p[:i]
 	}
 	return "."
+}
+
+// bootstrapKey 处理首次启动的访问密钥。
+//
+// 密钥绝不写进日志：容器场景下 stdout 会被日志驱动落盘到
+// /var/lib/docker/containers/*/*.log，max-file 只是轮转不是擦除。
+// 因此未预置时改为写一个 0600 的一次性文件，用户读取后自行删除。
+func bootstrapKey(st *store.Store, cfg config.Config, logger *slog.Logger) error {
+	key, created, err := st.EnsureDefaultKeyWith(cfg.BootstrapAccessKey, cfg.BootstrapSecretKey)
+	if err != nil {
+		return err
+	}
+	if !created {
+		return nil
+	}
+	if cfg.BootstrapSecretKey != "" {
+		logger.Info("访问密钥已从环境变量引导", "accessKey", key.AccessKey)
+		return nil
+	}
+	path := filepath.Join(cfg.DataDir, ".bootstrap_secret")
+	body := fmt.Sprintf(
+		"# oneoss 首次启动生成的访问密钥\n"+
+			"# 读取后请删除本文件：rm %s\n"+
+			"access_key=%s\nsecret_key=%s\n",
+		path, key.AccessKey, key.SecretKey)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		return fmt.Errorf("写引导密钥文件失败: %w", err)
+	}
+	logger.Warn("首次启动：访问密钥已写入文件，读取后请删除",
+		"path", path, "accessKey", key.AccessKey)
+	return nil
 }

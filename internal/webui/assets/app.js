@@ -1047,7 +1047,7 @@ TLS             局域网 http，公网请使用 https 反代`,
             <div class="grid2-even">
               <div>
                 <div class="strong" style="margin-bottom:6px">完整备份</div>
-                <p class="muted tiny" style="margin-top:0">包含元数据与所有存放在应用数据卷中的对象，适合整机迁移或灾备。绑定飞牛文件夹的桶不在其中，请单独备份对应目录。</p>
+                <p class="muted tiny" style="margin-top:0">包含元数据与所有存放在内部存储中的对象，适合整机迁移或灾备。${esc(C().folderLabel)}的桶不在其中，请单独备份对应目录。</p>
                 <button class="btn" data-act="download-backup" data-scope="full">${icon("archive")}下载完整备份（.tar.gz）</button>
               </div>
               <div>
@@ -2069,6 +2069,8 @@ const url = await getSignedUrl(
       ]);
       state.session = session;
       state.overview = overview;
+      // 部署形态决定全部界面文案，必须在渲染前赋值（见 COPY 表）
+      state.deployment = session.deployment === "fnos" ? "fnos" : "docker";
       // authed 是服务端认证结果：basic / token 模式下浏览器已弹窗，
       // 正常不会走到这里；gateway 模式下缺 X-Trim-* 头才会。
       if (!session.authed) {

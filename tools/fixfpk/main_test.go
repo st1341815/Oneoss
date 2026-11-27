@@ -123,7 +123,7 @@ func TestRewriteOuterModes(t *testing.T) {
 	zr.Close()
 
 	innerWant := map[string]int64{
-		"oneoss":            execMode,
+		"oneoss":             execMode,
 		"ui/":                dirMode,
 		"ui/config":          regularMode,
 		"ui/images/icon.png": regularMode,

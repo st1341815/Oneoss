@@ -1049,6 +1049,32 @@ func (s *Store) EnsureDefaultKeyWith(access, secret string) (APIKey, bool, error
 	return k, true, err
 }
 
+// ---------------------------------------------------------------- admin 凭据
+
+// adminPasswordKey 是 bktMeta 里保存管理员密码哈希的键。
+// 单用户场景，不按用户名分表；将来要多用户时再迁移。
+var adminPasswordKey = []byte("admin_password")
+
+// SetAdminPassword 保存密码哈希（bcrypt），调用方负责哈希。
+func (s *Store) SetAdminPassword(hash string) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(bktMeta).Put(adminPasswordKey, []byte(hash))
+	})
+}
+
+// AdminPassword 返回密码哈希；未设置时 ok=false。
+func (s *Store) AdminPassword() (hash string, ok bool, err error) {
+	err = s.db.View(func(tx *bolt.Tx) error {
+		raw := tx.Bucket(bktMeta).Get(adminPasswordKey)
+		if len(raw) > 0 {
+			hash = string(raw)
+			ok = true
+		}
+		return nil
+	})
+	return hash, ok, err
+}
+
 // ---------------------------------------------------------------- settings
 
 func (s *Store) Settings() (Settings, error) {

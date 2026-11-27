@@ -72,7 +72,7 @@ func Default() Config {
 		Region:        "us-east-1",
 		LogLevel:      "info",
 
-		AdminAuthMode: "basic",
+		AdminAuthMode: "form",
 		AdminUser:     "admin",
 		RootsDir:      "/buckets",
 		DeleteMode:    "delete",
@@ -199,6 +199,9 @@ func (c Config) Validate() error {
 		return nil
 	}
 	switch c.AdminAuthMode {
+	case "form":
+		// 密码存在数据库里，由 admin.InitPassword 首次初始化；
+		// 这里不强制要求 env 里有密码，否则改完密码删掉 env 就起不来了。
 	case "", "basic":
 		if c.AdminUser == "" {
 			return errors.New("OSS_ADMIN_USER 不能为空")

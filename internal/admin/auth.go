@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+
+	"oneoss/internal/store"
 )
 
 // Identity 是认证后的调用方身份。个人自用只有一个人，但保留结构，
@@ -127,9 +129,14 @@ func (gatewayAuth) Challenge(w http.ResponseWriter) {}
 
 // NewAuthenticator 根据配置挑一个实现。配置非法返回 error，
 // 让 main 直接退出，而不是静默降级成"无认证"。
-func NewAuthenticator(cfg AuthConfig) (Authenticator, error) {
+func NewAuthenticator(cfg AuthConfig, st *store.Store) (Authenticator, error) {
 	switch cfg.Mode {
-	case "", "basic":
+	case "", "form":
+		if st == nil {
+			return nil, errors.New("form 认证需要数据存储")
+		}
+		return newFormAuth(st), nil
+	case "basic":
 		if cfg.User == "" {
 			return nil, errors.New("管理端用户名不能为空")
 		}

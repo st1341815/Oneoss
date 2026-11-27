@@ -11,7 +11,7 @@ func TestDefault(t *testing.T) {
 	if c.GatewayPrefix != "/" {
 		t.Fatalf("Docker 默认前缀应为 /，实际 %q", c.GatewayPrefix)
 	}
-	if c.AdminAuthMode != "basic" || c.AdminUser != "admin" {
+	if c.AdminAuthMode != "form" || c.AdminUser != "admin" {
 		t.Fatalf("管理端默认值不对: %+v", c)
 	}
 	if c.RootsDir != "/buckets" {
@@ -86,9 +86,11 @@ func TestGatewayPrefixNormalize(t *testing.T) {
 }
 
 func TestValidate(t *testing.T) {
+	// Validate 的密码校验只针对 basic 模式；form 模式的密码存在数据库里。
 	base := func() Config {
 		c := Default()
 		c.AdminAddr = "0.0.0.0:9101"
+		c.AdminAuthMode = "basic"
 		c.AdminPassword = "0123456789ab"
 		return c
 	}

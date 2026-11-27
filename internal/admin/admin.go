@@ -82,6 +82,7 @@ type Admin struct {
 	Started  time.Time
 	Activity *Activity
 	Auth     Authenticator
+	Form     *formAuth // form 模式时非 nil，登录/登出/改密码用
 	Logger   *slog.Logger
 	assets   fs.FS
 }
@@ -96,9 +97,10 @@ func New(st *store.Store, cfg config.Config, started time.Time, act *Activity,
 		// 调用方必须显式提供认证实现；静默降级成"无认证"是最危险的默认值。
 		panic("admin.New: Authenticator 不能为 nil")
 	}
+	form, _ := auth.(*formAuth)
 	return &Admin{
 		Store: st, Cfg: cfg, Started: started, Activity: act,
-		Auth: auth, Logger: logger, assets: sub,
+		Auth: auth, Form: form, Logger: logger, assets: sub,
 	}
 }
 
@@ -117,6 +119,15 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if p == "/api/session" {
 		a.handleSession(w, r)
+		return
+	}
+	// 登录与登出必须在认证之前：前者是拿会话的入口，后者要能幂等调用。
+	if p == "/api/login" && r.Method == http.MethodPost {
+		a.handleLogin(w, r)
+		return
+	}
+	if p == "/api/logout" && r.Method == http.MethodPost {
+		a.handleLogout(w, r)
 		return
 	}
 	// ────────────────────────────────────────────────────────
@@ -160,11 +171,13 @@ func (a *Admin) handleSession(w http.ResponseWriter, r *http.Request) {
 			"name": ident.Name,
 			"uid":  ident.UID,
 		},
-		"isAdmin":    ident.Admin,
-		"authed":     ok,
-		"via":        ident.Via,
-		"version":    version.Version,
-		"deployment": a.Cfg.Deployment(),
+		"isAdmin":     ident.Admin,
+		"authed":      ok,
+		"via":         ident.Via,
+		"version":     version.Version,
+		"deployment":  a.Cfg.Deployment(),
+		"authMode":    a.Cfg.AdminAuthMode,
+		"hasPassword": a.hasAdminPassword(),
 	})
 }
 
@@ -274,6 +287,99 @@ func (a *Admin) injectBaseHref(data []byte) []byte {
 	return replaced
 }
 
+// hasAdminPassword 判断是否已设置过密码（前端据此决定显示登录页还是初始化页）。
+func (a *Admin) hasAdminPassword() bool {
+	if a.Store == nil {
+		return false
+	}
+	_, ok, _ := a.Store.AdminPassword()
+	return ok
+}
+
+// handleLogin 表单登录：校验用户名与密码，签发会话 Cookie。
+func (a *Admin) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if a.Form == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": "当前认证模式不支持表单登录", "code": "not_supported",
+		})
+		return
+	}
+	var body struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	// 用户名不匹配也计入失败次数，避免被用来枚举账号
+	if body.Username != a.Cfg.AdminUser {
+		a.Form.limiter.fail(clientKey(r))
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error": ErrBadCredentials.Error(), "code": "bad_credentials",
+		})
+		return
+	}
+	if err := a.Form.Login(w, r, body.Username, body.Password); err != nil {
+		status := http.StatusUnauthorized
+		code := "bad_credentials"
+		switch {
+		case errors.Is(err, ErrLoginLocked):
+			status, code = http.StatusTooManyRequests, "locked"
+		case errors.Is(err, ErrNoPassword):
+			status, code = http.StatusConflict, "no_password"
+		}
+		writeJSON(w, status, map[string]any{"error": err.Error(), "code": code})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleLogout 丢弃会话。幂等：没有会话时也返回成功。
+func (a *Admin) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if a.Form != nil {
+		a.Form.Logout(w, r)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handlePassword 修改密码：校验旧密码，写入新哈希，清空所有会话。
+func (a *Admin) handlePassword(w http.ResponseWriter, r *http.Request) {
+	if a.Form == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": "当前认证模式不支持修改密码", "code": "not_supported",
+		})
+		return
+	}
+	var body struct {
+		OldPassword string `json:"oldPassword"`
+		NewPassword string `json:"newPassword"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if err := a.Form.ChangePassword(r, body.OldPassword, body.NewPassword); err != nil {
+		status := http.StatusBadRequest
+		code := "invalid"
+		switch {
+		case errors.Is(err, ErrBadCredentials):
+			status, code = http.StatusUnauthorized, "bad_credentials"
+		case errors.Is(err, ErrLoginLocked):
+			status, code = http.StatusTooManyRequests, "locked"
+		case errors.Is(err, ErrPasswordTooWeak):
+			code = "too_weak"
+		case errors.Is(err, ErrPasswordSame):
+			code = "same"
+		}
+		writeJSON(w, status, map[string]any{"error": err.Error(), "code": code})
+		return
+	}
+	// 改完密码让当前会话也失效，强制重新登录
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "relogin": true})
+}
+
 // serveAPI 只处理已认证的请求——认证与白名单在 ServeHTTP 里完成，
 // 所以这里不再重复校验。
 func (a *Admin) serveAPI(w http.ResponseWriter, r *http.Request, p string) {
@@ -285,6 +391,8 @@ func (a *Admin) serveAPI(w http.ResponseWriter, r *http.Request, p string) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": a.Activity.List(limit)})
 	case p == "/api/roots" && r.Method == http.MethodGet:
 		a.handleRoots(w, r)
+	case p == "/api/password" && r.Method == http.MethodPost:
+		a.handlePassword(w, r)
 	case p == "/api/buckets":
 		switch r.Method {
 		case http.MethodGet:

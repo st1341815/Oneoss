@@ -105,13 +105,27 @@ func main() {
 	if cfg.AdminAddr == "" {
 		authMode = "gateway"
 	}
+	// form 模式下密码存在数据库里，env 只在首次启动时用来初始化。
+	if authMode == "form" {
+		if created, err := admin.InitPassword(st, cfg.AdminPassword); err != nil {
+			logger.Error("初始化管理端密码失败", "error", err)
+			os.Exit(1)
+		} else if created {
+			logger.Info("管理端密码已从环境变量初始化，之后请用界面修改")
+		}
+		if _, ok, _ := st.AdminPassword(); !ok {
+			logger.Error("尚未设置管理端密码：请在 .env 设置 OSS_ADMIN_PASSWORD 完成首次初始化")
+			os.Exit(1)
+		}
+	}
+
 	auth, err := admin.NewAuthenticator(admin.AuthConfig{
 		Mode:     authMode,
 		User:     cfg.AdminUser,
 		Password: cfg.AdminPassword,
 		Token:    cfg.AdminToken,
 		DevMode:  cfg.DevMode,
-	})
+	}, st)
 	if err != nil {
 		logger.Error("管理端认证配置无效", "error", err)
 		os.Exit(1)

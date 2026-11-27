@@ -1021,6 +1021,32 @@ TLS             局域网 http，公网请使用 https 反代`,
             </div>
           </div>
         </div>
+        ${(state.session && state.session.authMode === "form") ? `
+        <div class="card">
+          <div class="card-head"><h2>管理端密码</h2><span class="badge">表单登录</span></div>
+          <div class="card-body">
+            <form id="pwd-form" class="pwd-form" data-form="password" autocomplete="off">
+              <div class="field">
+                <label for="pwd-old">当前密码</label>
+                <input id="pwd-old" name="old" type="password" autocomplete="current-password" required>
+              </div>
+              <div class="field">
+                <label for="pwd-new">新密码</label>
+                <input id="pwd-new" name="new" type="password" autocomplete="new-password" minlength="12" required>
+                <div class="help">至少 12 位。修改后所有会话立即失效，需要重新登录。</div>
+              </div>
+              <div class="field">
+                <label for="pwd-confirm">确认新密码</label>
+                <input id="pwd-confirm" name="confirm" type="password" autocomplete="new-password" minlength="12" required>
+              </div>
+              <div class="pill-row">
+                <button class="btn btn-primary" type="submit">修改密码</button>
+                <button class="btn btn-ghost" type="button" data-act="logout">退出登录</button>
+              </div>
+              <div class="pwd-msg" id="pwd-msg" hidden></div>
+            </form>
+          </div>
+        </div>` : ""}
         <div class="grid2-even">
           <div class="card">
             <div class="card-head"><h2>跨域 CORS</h2><span class="badge">浏览器直传</span></div>
@@ -1951,6 +1977,10 @@ const url = await getSignedUrl(
         }
         case "connect-tab": state.connectTab = el.dataset.tab; await renderConnect(); break;
         case "save-settings": await saveSettings(); break;
+        case "logout":
+          await api("/api/logout", { method: "POST" });
+          location.reload();
+          break;
         case "modal-close": closeModal(); break;
         default: break;
       }
@@ -1978,6 +2008,37 @@ const url = await getSignedUrl(
     const kind = form.dataset.form;
     const fd = new FormData(form);
     try {
+      if (kind === "password") {
+        const msg = document.getElementById("pwd-msg");
+        const show = (text, ok) => {
+          if (!msg) return;
+          msg.textContent = text;
+          msg.className = "pwd-msg " + (ok ? "ok" : "err");
+          msg.hidden = false;
+        };
+        const oldPass = String(fd.get("old") || "");
+        const newPass = String(fd.get("new") || "");
+        const confirm = String(fd.get("confirm") || "");
+        if (newPass !== confirm) {
+          show("两次输入的新密码不一致", false);
+          return;
+        }
+        if (newPass.length < 12) {
+          show("新密码至少 12 位", false);
+          return;
+        }
+        try {
+          await api("/api/password", {
+            method: "POST",
+            body: { oldPassword: oldPass, newPassword: newPass },
+          });
+          show("密码已修改，正在跳转登录页…", true);
+          setTimeout(() => location.reload(), 1200);
+        } catch (err) {
+          show(err.message || "修改失败", false);
+        }
+        return;
+      }
       if (kind === "new-bucket") {
         const name = String(fd.get("name") || "").trim();
         if (!name) return;
@@ -2060,6 +2121,59 @@ const url = await getSignedUrl(
   });
 
   // ------------------------------------------------------------- boot
+  // 表单登录页：替代浏览器的 Basic 弹窗，能显示错误、能记住用户名。
+  function renderLogin(message = "") {
+    const brand = C().brand;
+    app.innerHTML = `<div class="gate"><div class="gate-card login-card">
+      <div class="gate-icon">${icon("lock")}</div>
+      <h1>登录管理端</h1>
+      <p>${esc(message || "请输入管理端账号密码")}</p>
+      <form id="login-form" class="login-form" autocomplete="on">
+        <div class="field">
+          <label for="login-user">用户名</label>
+          <input id="login-user" name="username" autocomplete="username" value="admin" required>
+        </div>
+        <div class="field">
+          <label for="login-pass">密码</label>
+          <input id="login-pass" name="password" type="password" autocomplete="current-password" required autofocus>
+        </div>
+        <button class="btn btn-primary login-submit" type="submit">登录</button>
+        <div class="login-error" id="login-error" hidden></div>
+      </form>
+      <div class="gate-version mono">${esc(brand)} v${esc((state.session || {}).version || "—")}</div>
+    </div></div>`;
+    app.hidden = false;
+    boot.hidden = true;
+    const form = document.getElementById("login-form");
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const btn = form.querySelector("button[type=submit]");
+      const errEl = document.getElementById("login-error");
+      errEl.hidden = true;
+      btn.disabled = true;
+      btn.textContent = "登录中…";
+      try {
+        await api("/api/login", {
+          method: "POST",
+          body: {
+            username: String(form.username.value || "").trim(),
+            password: String(form.password.value || ""),
+          },
+        });
+        location.reload();
+      } catch (e) {
+        errEl.textContent = e.message || "登录失败";
+        errEl.hidden = false;
+        btn.disabled = false;
+        btn.textContent = "登录";
+      }
+    });
+    setTimeout(() => {
+      const pass = document.getElementById("login-pass");
+      if (pass) pass.focus();
+    }, 50);
+  }
+
   async function bootApp() {
     applyTheme();
     watchTheme();
@@ -2076,6 +2190,11 @@ const url = await getSignedUrl(
       // authed 是服务端认证结果：basic / token 模式下浏览器已弹窗，
       // 正常不会走到这里；gateway 模式下缺 X-Trim-* 头才会。
       if (!session.authed) {
+        // 表单模式直接给登录页，而不是让浏览器弹原生对话框
+        if (session.authMode === "form") {
+          renderLogin(session.hasPassword ? "" : "尚未设置管理端密码，请先在 .env 配置 OSS_ADMIN_PASSWORD 后重启");
+          return;
+        }
         const hint = session.via === "gateway" || !session.via
           ? C().adminOnly + " " + C().adminOnlyHint
           : "请输入管理端账号密码后重试。";

@@ -129,7 +129,7 @@ func TestNewAuthenticator(t *testing.T) {
 		want bool // true = 应成功
 	}{
 		{"basic 正常", AuthConfig{Mode: "basic", User: "a", Password: "0123456789ab"}, true},
-		{"basic 空模式默认", AuthConfig{Mode: "", User: "a", Password: "0123456789ab"}, true},
+		{"空模式默认走 form（无 store 报错）", AuthConfig{Mode: "", User: "a", Password: "0123456789ab"}, false},
 		{"basic 空密码", AuthConfig{Mode: "basic", User: "a"}, false},
 		{"basic 短密码", AuthConfig{Mode: "basic", User: "a", Password: "short"}, false},
 		{"basic 空用户名", AuthConfig{Mode: "basic", Password: "0123456789ab"}, false},
@@ -140,7 +140,7 @@ func TestNewAuthenticator(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := NewAuthenticator(c.cfg)
+			_, err := NewAuthenticator(c.cfg, nil)
 			if (err == nil) != c.want {
 				t.Fatalf("err=%v want=%v", err, c.want)
 			}

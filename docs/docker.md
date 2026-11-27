@@ -195,6 +195,55 @@ docker compose up -d
 | 读不到 `.bootstrap_secret` | 文件是 0600，属主是容器内用户 | `docker compose exec oneoss cat /data/.bootstrap_secret` |
 | 目录桶写入后宿主看不到 | 绑的不是 `/buckets` 下的路径 | 管理端看桶的「存储位置」 |
 | 浏览器不弹登录框 | 缺少 `WWW-Authenticate` | `curl -sI :9101/api/keys \| grep -i www-auth` |
+| Endpoint 显示 `172.x.x.x` | 容器只知道自己 veth 地址，端口映射对它不可见 | 设 `OSS_PUBLIC_ENDPOINT`，见下方 |
+
+### 为什么 Endpoint 显示 `172.x.x.x`
+
+管理端的 Endpoint 和分享链接里出现 `172.25.0.2` 这类地址，是容器网络栈的必然结果——**不是端口映射没做对**。
+
+```
+你的电脑 192.168.1.100
+   ↓  请求发往 192.168.1.10:9100
+宿主内核 iptables DNAT          ← 这一步容器看不见
+   ↓  目标改写成 172.25.0.2:9100
+容器 eth0 收到包
+```
+
+端口映射是宿主机内核做的地址改写，对容器内的进程完全不可见。容器里任何"探测我自己是什么地址"的代码（`net.Dial` 拿出口 IP、遍历网卡）都只能得到自己的 veth 地址。**映射是给别人看的，容器自己看不见。**
+
+所以这是两件独立的事：
+
+| | 解决什么 | 谁负责 |
+|---|---|---|
+| 端口映射 | 外面的包能不能进来 | 宿主机 iptables |
+| 地址探测 | 服务告诉别人自己叫什么 | 应用自己 |
+
+自检三步：
+
+```bash
+# 1) 映射存在
+docker port oneoss
+# 9100/tcp -> 0.0.0.0:9100
+
+# 2) 外部能连（换成你的宿主 IP）
+curl -s -o /dev/null -w '%{http_code}\n' http://192.168.1.10:9100/__health
+# 200
+
+# 3) 但容器里看到的仍是内网地址
+docker exec oneoss sh -c 'ip route get 8.8.8.8 | head -1'
+# 8.8.8.8 via 172.25.0.1 dev eth0  src 172.25.0.2
+```
+
+**解法**：显式告诉服务它的对外地址。
+
+```dotenv
+# .env
+OSS_PUBLIC_ENDPOINT=http://192.168.1.10:9100
+```
+
+设置后，无论从浏览器、SSH 隧道还是 curl 访问管理端，Endpoint 与分享链接都会使用这个地址；公网反代场景填 `https://s3.example.com`。
+
+不配这一项时，1.0.3+ 会优先用浏览器请求的 Host 推断（内网直连可自动正确），但从 `127.0.0.1` 访问（SSH 隧道）只能回落到容器网卡地址——**用隧道的话务必配**。
 
 看日志：
 

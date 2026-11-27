@@ -1,0 +1,43 @@
+services:
+  oneoss:
+    image: oneoss:1.0.0
+    container_name: oneoss
+    restart: unless-stopped
+    ports:
+      # S3 API：给 rclone / boto3 / 博客插件用。默认只在内网可达。
+      - "9100:9100"
+      # 管理端：默认只绑本机，需要时用 SSH 隧道：
+      #   ssh -L 9101:127.0.0.1:9101 nas
+      # 想内网直连改成 "9101:9101"——但绝不要映射到公网。
+      - "127.0.0.1:9101:9101"
+    environment:
+      OSS_ADMIN_AUTH: basic
+      OSS_ADMIN_USER: admin
+      # 至少 12 位；为空时容器会拒绝启动（fail fast，避免裸奔）
+      OSS_ADMIN_PASSWORD: ${OSS_ADMIN_PASSWORD:?请在 .env 中设置 OSS_ADMIN_PASSWORD（至少 12 位）}
+      # 可选：预置 S3 密钥，避免首次启动生成 .bootstrap_secret
+      OSS_BOOTSTRAP_ACCESS_KEY: ${OSS_AK:-}
+      OSS_BOOTSTRAP_SECRET_KEY: ${OSS_SK:-}
+      OSS_PUBLIC_ENDPOINT: ${OSS_PUBLIC_ENDPOINT:-}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      # 元数据 + 内部桶：必须是本地磁盘，不要挂 NFS/SMB
+      # （bbolt 的 flock 在网络上不可靠，会静默损坏 meta.db）
+      - ./data:/data
+      # 目录桶：这里的对象就是普通文件，SMB / 文件管理器直接可见
+      - ./buckets:/buckets
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9101/healthz"]
+      interval: 30s
+      timeout: 3s
+      start_period: 20s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # 个人自用：限制一下，避免一次大上传把 NAS 内存吃光
+    mem_limit: 512m

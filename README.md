@@ -45,6 +45,19 @@
 > **重要：TCP 端口不经过飞牛登录校验。**
 > 默认只应暴露在可信局域网。需要公网访问时，请自行使用 Lucky、frp 或 Nginx 反向代理到该端口，并启用 HTTPS、访问控制和来源 IP 限制；**不要在路由器上直接把该端口映射到公网**。
 
+## Docker 部署
+
+```bash
+cp .env.example .env
+vi .env                                  # 设置 OSS_ADMIN_PASSWORD（≥12 位）
+docker compose up -d
+docker compose exec oneoss cat /data/.bootstrap_secret   # 取 S3 密钥
+```
+
+管理端默认只绑 `127.0.0.1:9101`，用 `ssh -L 9101:127.0.0.1:9101 nas` 转发后访问。S3 端口 `9100` 供客户端使用。
+
+镜像约 16 MB（alpine + 静态二进制）。完整说明见 [docs/docker.md](docs/docker.md)：目录结构、三条硬约束、备份恢复、fpk 迁移、排错。
+
 ## 构建
 
 依赖：

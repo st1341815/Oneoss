@@ -243,6 +243,15 @@ func bootstrapKey(st *store.Store, cfg config.Config, logger *slog.Logger) error
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		return fmt.Errorf("写引导密钥文件失败: %w", err)
 	}
+	// ZFS / NFSv4 ACL 的 NAS（飞牛、TrueNAS 等）会忽略创建时的 0600，
+	// 让新文件继承父目录的 ACL。这里显式再 chmod 一次并校验结果。
+	if err := os.Chmod(path, 0o600); err != nil {
+		logger.Warn("无法收紧引导密钥文件权限，请读取后立即删除",
+			"path", path, "error", err)
+	} else if fi, statErr := os.Stat(path); statErr == nil && fi.Mode().Perm() != 0o600 {
+		logger.Warn("引导密钥文件权限被文件系统 ACL 覆盖，请读取后立即删除",
+			"path", path, "mode", fi.Mode().Perm().String())
+	}
 	logger.Warn("首次启动：访问密钥已写入文件，读取后请删除",
 		"path", path, "accessKey", key.AccessKey)
 	return nil

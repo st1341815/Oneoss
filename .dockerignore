@@ -1,0 +1,12 @@
+.git
+.gitignore
+dist/
+pack/
+docs/
+plans/
+scripts/
+*.fpk
+*.md
+!README.md
+data/
+buckets/

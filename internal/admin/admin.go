@@ -402,7 +402,7 @@ func (a *Admin) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"deployment":     a.Cfg.Deployment(),
 		"endpoint":       a.endpoint(r),
 		"publicEndpoint": settings.PublicEndpoint,
-		"lanAddresses":   lanIPv4s(),
+		"lanAddresses":   a.lanAddresses(),
 		"stats": map[string]any{
 			"buckets":      stats.Buckets,
 			"objects":      stats.Objects,
@@ -1168,19 +1168,59 @@ func (a *Admin) presign(w http.ResponseWriter, r *http.Request, bucket, key, met
 // public endpoint wins; otherwise the console shows the NAS LAN address on the
 // S3 port, because the browser host is the gateway domain which does not serve
 // the S3 listener. The S3 API is plain HTTP unless a reverse proxy fronts it.
+// lanAddresses 返回可供展示的局域网地址。
+//
+// 容器里的网卡地址（172.17-31.x）只有宿主机和同网络容器能访问，
+// 展示出来只会误导，因此 Docker 版直接返回空。
+func (a *Admin) lanAddresses() []string {
+	if a.Cfg.Deployment() == "docker" {
+		return nil
+	}
+	return lanIPv4s()
+}
+
+// hostOnly 去掉端口与 IPv6 方括号。
+func hostOnly(h string) string {
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		return strings.Trim(host, "[]")
+	}
+	return strings.Trim(h, "[]")
+}
+
+// isLoopbackHost 判断主机名是否是本机回环（含 localhost）。
+func isLoopbackHost(h string) bool {
+	if h == "" {
+		return true
+	}
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
+}
+
+// endpoint 返回客户端应该使用的 S3 地址。
+//
+// 优先级：显式配置的公网地址 > 浏览器实际访问的主机名（仅 Docker）> 本机网卡地址。
+//
+// 容器里的 lanIPv4() 探测到的是容器自己的 veth（172.17-31.x），
+// 局域网其他设备访问不了；此时用浏览器请求里的 Host 才正确。
 func (a *Admin) endpoint(r *http.Request) string {
 	settings, _ := a.Store.Settings()
 	if settings.PublicEndpoint != "" {
 		return settings.PublicEndpoint
 	}
+	if a.Cfg.Deployment() == "docker" {
+		if host := hostOnly(r.Host); !isLoopbackHost(host) {
+			return fmt.Sprintf("http://%s:%d", host, a.Cfg.Port)
+		}
+	}
 	if ip := lanIPv4(); ip != "" {
 		return fmt.Sprintf("http://%s:%d", ip, a.Cfg.Port)
 	}
-	host := r.Host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
+	host := hostOnly(r.Host)
 	if host == "" {
 		host = "127.0.0.1"
 	}

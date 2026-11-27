@@ -2,10 +2,15 @@ package admin
 
 import (
 	"encoding/base64"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"oneoss/internal/config"
+	"oneoss/internal/store"
 )
 
 func reqWithBasic(user, pass string) *http.Request {
@@ -141,4 +146,63 @@ func TestNewAuthenticator(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEndpoint(t *testing.T) {
+	newAdmin := func(t *testing.T, deployment string) *Admin {
+		t.Helper()
+		st, err := store.Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		cfg := config.Default()
+		cfg.Port = 9100
+		if deployment == "fnos" {
+			cfg.SocketPath = "/tmp/x.sock"
+		}
+		return &Admin{Cfg: cfg, Store: st, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	}
+
+	t.Run("docker 用浏览器 Host（修复 172.x 容器地址）", func(t *testing.T) {
+		a := newAdmin(t, "docker")
+		req := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+		req.Host = "192.168.1.10:9101"
+		if got := a.endpoint(req); got != "http://192.168.1.10:9100" {
+			t.Fatalf("期望 http://192.168.1.10:9100 实际 %s", got)
+		}
+	})
+
+	t.Run("docker 主机名", func(t *testing.T) {
+		a := newAdmin(t, "docker")
+		req := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+		req.Host = "nas.local:9101"
+		if got := a.endpoint(req); got != "http://nas.local:9100" {
+			t.Fatalf("期望 http://nas.local:9100 实际 %s", got)
+		}
+	})
+
+	t.Run("docker 回环不当作对外地址", func(t *testing.T) {
+		a := newAdmin(t, "docker")
+		for _, h := range []string{"127.0.0.1:9101", "localhost:9101"} {
+			req := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+			req.Host = h
+			got := a.endpoint(req)
+			if strings.Contains(got, "127.0.0.1") || strings.Contains(got, "localhost") {
+				t.Fatalf("回环 %s 不应作为对外地址，实际 %s", h, got)
+			}
+		}
+	})
+
+	t.Run("显式配置优先", func(t *testing.T) {
+		a := newAdmin(t, "docker")
+		if err := a.Store.SaveSettings(store.Settings{PublicEndpoint: "https://s3.example.com"}); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+		req.Host = "192.168.1.10:9101"
+		if got := a.endpoint(req); got != "https://s3.example.com" {
+			t.Fatalf("显式配置应优先，实际 %s", got)
+		}
+	})
 }

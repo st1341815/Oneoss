@@ -212,10 +212,15 @@ func (a *Admin) serveFile(w http.ResponseWriter, r *http.Request, name string) {
 		http.Error(w, "read error", http.StatusInternalServerError)
 		return
 	}
-	// 仅在非根前缀时注入 base href（fpk 版挂在 /app/oneoss/）。
-	// Docker 版 prefix 是 "/"，这里直接跳过，零运行时替换。
-	if strings.HasSuffix(name, ".html") && a.Cfg.GatewayPrefix != "/" {
-		data = a.injectBaseHref(data)
+	if strings.HasSuffix(name, ".html") {
+		// 静态资源的缓存版本号（?v=38）上游靠手改，改前端忘改就一直是旧 JS。
+		// 这里按真实版本号自动注入：每次发版浏览器必然重新拉取。
+		data = assetVerRe.ReplaceAll(data, []byte("?v="+version.Version))
+		// 仅在非根前缀时注入 base href（fpk 版挂在 /app/oneoss/）。
+		// Docker 版 prefix 是 "/"，这里直接跳过，零运行时替换。
+		if a.Cfg.GatewayPrefix != "/" {
+			data = a.injectBaseHref(data)
+		}
 	}
 	switch filepath.Ext(name) {
 	case ".css":
@@ -247,6 +252,9 @@ func (a *Admin) serveFile(w http.ResponseWriter, r *http.Request, name string) {
 // 上游把 href 硬编码在 index.html 里，直接用 bytes.Replace 会在
 // 上游改写法时静默失效（表现为"页面全 404"，最难排查）。
 var baseHrefRe = regexp.MustCompile(`(?i)<base\s+[^>]*href\s*=\s*["'][^"']*["'][^>]*>`)
+
+// assetVerRe 匹配静态资源的缓存版本号参数，如 app.js?v=38。
+var assetVerRe = regexp.MustCompile(`\?v=[0-9]+`)
 
 // injectBaseHref 把 index.html 的 base href 改写成当前网关前缀。
 // 匹配不到时不静默：留一条 WARN，方便排查"资源全 404"。

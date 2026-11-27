@@ -362,6 +362,7 @@
           <div class="side-status">
             <div class="row"><span>服务状态</span><span style="display:flex;align-items:center;gap:6px"><i class="dot"></i><b>运行中</b></span></div>
             <div class="row"><span>S3 端口</span><b id="side-port">${esc(state.overview ? state.overview.port : "—")}</b></div>
+            <div class="row"><span>版本</span><b class="mono" id="side-version">v${esc(s.version || "—")}</b></div>
           </div>
         </div>
       </aside>
@@ -461,6 +462,7 @@
         <button class="btn" data-act="reload">重新连接</button>
         <a class="btn btn-primary" href="${esc(location.pathname)}">刷新页面</a>
       </div>
+      <div class="gate-version mono">${esc(C().brand)} v${esc((state.session || {}).version || "—")}</div>
     </div></div>`;
     app.hidden = false;
     boot.hidden = true;

@@ -661,3 +661,12 @@ body.nav-lock { overflow: hidden; }
   .root-item { flex-wrap: wrap; }
   .root-item .root-path { margin-left: 0; width: 100%; }
 }
+
+/* 门禁页底部的版本标识：打不开时也能确认跑的是哪个版本 */
+.gate-version {
+  margin-top: 14px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-3);
+  letter-spacing: .2px;
+}

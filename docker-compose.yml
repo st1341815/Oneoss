@@ -1,6 +1,6 @@
 services:
   oneoss:
-    image: oneoss:1.0.4
+    image: oneoss:1.0.5
     container_name: oneoss
     restart: unless-stopped
     ports:

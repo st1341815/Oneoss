@@ -373,3 +373,101 @@ func TestKeyScopeRoundTrip(t *testing.T) {
 		t.Fatal("cleared scope should allow every bucket")
 	}
 }
+
+func TestCreateKeyWithSecret(t *testing.T) {
+	s := newTestStore(t)
+
+	t.Run("合法 AK/SK", func(t *testing.T) {
+		k, err := s.CreateKeyWithSecret("boot", "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG", nil, false)
+		if err != nil {
+			t.Fatalf("应成功: %v", err)
+		}
+		if k.AccessKey != "AKIAIOSFODNN7EXAMPLE" || !k.Enabled {
+			t.Fatalf("密钥字段不对: %+v", k)
+		}
+		got, err := s.GetKey("AKIAIOSFODNN7EXAMPLE")
+		if err != nil || got.SecretKey != "wJalrXUtnFEMI/K7MDENG" {
+			t.Fatalf("落库不一致: %+v err=%v", got, err)
+		}
+	})
+
+	t.Run("重复 AK 拒绝", func(t *testing.T) {
+		_, err := s.CreateKeyWithSecret("dup", "AKIAIOSFODNN7EXAMPLE", "another-secret-value1", nil, false)
+		if !errors.Is(err, ErrKeyExists) {
+			t.Fatalf("应返回 ErrKeyExists，实际 %v", err)
+		}
+	})
+
+	t.Run("小写 AK 拒绝", func(t *testing.T) {
+		if _, err := s.CreateKeyWithSecret("x", "akia-iosfodnn7example", "0123456789abcdef", nil, false); err == nil {
+			t.Fatal("小写应拒绝")
+		}
+	})
+
+	t.Run("AK 太短拒绝", func(t *testing.T) {
+		if _, err := s.CreateKeyWithSecret("x", "AKIA123", "0123456789abcdef", nil, false); err == nil {
+			t.Fatal("短 AK 应拒绝")
+		}
+	})
+
+	t.Run("SK 太短拒绝", func(t *testing.T) {
+		if _, err := s.CreateKeyWithSecret("x", "AKIAIOSFODNN7EXAMPL2", "short", nil, false); err == nil {
+			t.Fatal("短 SK 应拒绝")
+		}
+	})
+
+	t.Run("SK 含空白拒绝", func(t *testing.T) {
+		if _, err := s.CreateKeyWithSecret("x", "AKIAIOSFODNN7EXAMPL3", "has space in secret", nil, false); err == nil {
+			t.Fatal("含空白应拒绝")
+		}
+	})
+}
+
+func TestEnsureDefaultKeyWith(t *testing.T) {
+	t.Run("首次用 env 引导", func(t *testing.T) {
+		s := newTestStore(t)
+		k, created, err := s.EnsureDefaultKeyWith("AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG")
+		if err != nil || !created {
+			t.Fatalf("created=%v err=%v", created, err)
+		}
+		if k.AccessKey != "AKIAIOSFODNN7EXAMPLE" {
+			t.Fatalf("AK 不对: %s", k.AccessKey)
+		}
+	})
+
+	t.Run("二次调用不覆盖", func(t *testing.T) {
+		s := newTestStore(t)
+		first, _, err := s.EnsureDefaultKeyWith("AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG")
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, created, err := s.EnsureDefaultKeyWith("AKIAOTHERKEY1234567", "another-secret-value1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if created {
+			t.Fatal("二次调用不应创建")
+		}
+		if second.AccessKey != first.AccessKey {
+			t.Fatalf("二次调用覆盖了已有密钥: %s -> %s", first.AccessKey, second.AccessKey)
+		}
+	})
+
+	t.Run("只给 AK 不给 SK 报错", func(t *testing.T) {
+		s := newTestStore(t)
+		if _, _, err := s.EnsureDefaultKeyWith("AKIAIOSFODNN7EXAMPLE", ""); err == nil {
+			t.Fatal("只给一半应报错")
+		}
+	})
+
+	t.Run("都不给则随机生成", func(t *testing.T) {
+		s := newTestStore(t)
+		k, created, err := s.EnsureDefaultKeyWith("", "")
+		if err != nil || !created {
+			t.Fatalf("created=%v err=%v", created, err)
+		}
+		if !strings.HasPrefix(k.AccessKey, "AKIA") {
+			t.Fatalf("随机 AK 形态不对: %s", k.AccessKey)
+		}
+	})
+}

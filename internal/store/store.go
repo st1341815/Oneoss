@@ -27,6 +27,7 @@ var (
 	ErrInvalidBucketName = errors.New("invalid bucket name")
 	ErrInvalidKey        = errors.New("invalid object key")
 	ErrKeyNotFound       = errors.New("access key not found")
+	ErrKeyExists         = errors.New("access key already exists")
 )
 
 var bucketNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
@@ -835,6 +836,45 @@ func (s *Store) CreateKeyScoped(label string, buckets []string, readOnly bool) (
 	return k, err
 }
 
+// accessKeyRe 约束 Access Key 的形态：S3 客户端普遍只接受
+// 大写字母与数字，16–32 位。带小写或符号会被部分 SDK 拒绝。
+var accessKeyRe = regexp.MustCompile(`^[A-Z0-9]{16,32}$`)
+
+// CreateKeyWithSecret 用调用方指定的 AK/SK 创建密钥，供首次启动从环境变量引导。
+// 已存在的 AK 返回 ErrKeyExists，避免覆盖用户后来改过的密钥。
+func (s *Store) CreateKeyWithSecret(label, access, secret string, buckets []string, readOnly bool) (APIKey, error) {
+	if label == "" {
+		label = "default"
+	}
+	if !accessKeyRe.MatchString(access) {
+		return APIKey{}, fmt.Errorf("%w: access key 必须是 16–32 位大写字母或数字，当前为 %q", ErrInvalidKey, access)
+	}
+	if len(secret) < 16 {
+		return APIKey{}, fmt.Errorf("%w: secret key 至少 16 位", ErrInvalidKey)
+	}
+	if strings.ContainsAny(secret, " \t\r\n") {
+		return APIKey{}, fmt.Errorf("%w: secret key 不能包含空白字符", ErrInvalidKey)
+	}
+	k := APIKey{
+		AccessKey: access,
+		SecretKey: secret,
+		Label:     label,
+		Created:   time.Now().UTC(),
+		Enabled:   true,
+		Buckets:   normalizeBuckets(buckets),
+		ReadOnly:  readOnly,
+	}
+	raw, _ := json.Marshal(k)
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bktKeys)
+		if b.Get([]byte(k.AccessKey)) != nil {
+			return ErrKeyExists
+		}
+		return b.Put([]byte(k.AccessKey), raw)
+	})
+	return k, err
+}
+
 // SetKeyScope replaces the key's bucket scope and read-only flag. An empty bucket
 // list removes the restriction and grants every bucket.
 func (s *Store) SetKeyScope(access string, buckets []string, readOnly bool) error {
@@ -956,6 +996,27 @@ func (s *Store) EnsureDefaultKey() (APIKey, bool, error) {
 	}
 	if len(keys) > 0 {
 		return keys[0], false, nil
+	}
+	k, err := s.CreateKey("default")
+	return k, true, err
+}
+
+// EnsureDefaultKeyWith 用调用方提供的密钥引导；access/secret 为空则随机生成。
+// 已存在任何密钥时直接返回，不覆盖——避免重启把用户改过的密钥冲掉。
+func (s *Store) EnsureDefaultKeyWith(access, secret string) (APIKey, bool, error) {
+	keys, err := s.ListKeys()
+	if err != nil {
+		return APIKey{}, false, err
+	}
+	if len(keys) > 0 {
+		return keys[0], false, nil
+	}
+	if access != "" && secret != "" {
+		k, err := s.CreateKeyWithSecret("default", access, secret, nil, false)
+		return k, true, err
+	}
+	if access != "" || secret != "" {
+		return APIKey{}, false, fmt.Errorf("%w: OSS_BOOTSTRAP_ACCESS_KEY 与 OSS_BOOTSTRAP_SECRET_KEY 必须同时提供", ErrInvalidKey)
 	}
 	k, err := s.CreateKey("default")
 	return k, true, err

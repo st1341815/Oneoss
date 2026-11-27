@@ -30,6 +30,12 @@ var (
 // errStopWalk ends a directory walk once the requested page is full.
 var errStopWalk = errors.New("stop walk")
 
+const (
+	deleteModeDelete = "delete"
+	deleteModeTrash  = "trash"
+	trashDirName     = ".trash"
+)
+
 // normalizeRoot cleans a user supplied folder. An empty value keeps the bucket
 // on the internal layout.
 // normalizeRoot 清洗用户提供的目录。allow 非空时校验路径必须落在白名单内，
@@ -264,7 +270,17 @@ func (s *Store) deleteFromRoot(b Bucket, key string) (bool, error) {
 	if fi.IsDir() {
 		return false, nil
 	}
-	if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+	if s.deleteMode == deleteModeTrash {
+		// 同一文件系统内 rename，零拷贝。按日期分目录，便于定期清理。
+		trashDir := filepath.Join(b.RootPath, trashDirName, time.Now().Format("2006-01-02"))
+		if err := os.MkdirAll(trashDir, 0o755); err != nil {
+			return false, err
+		}
+		dst := filepath.Join(trashDir, filepath.Base(full)+"."+randomID(4))
+		if err := os.Rename(full, dst); err != nil {
+			return false, err
+		}
+	} else if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
 	_ = s.db.Update(func(tx *bolt.Tx) error {
@@ -320,6 +336,13 @@ func (s *Store) listObjectsFromRoot(b Bucket, prefix, delimiter, after string, m
 		}
 		rel, err := filepath.Rel(b.RootPath, p)
 		if err != nil || rel == "." {
+			return nil
+		}
+		// 隐藏项不映射到 S3：.trash 是回收站，.DS_Store 之类是宿主侧杂项。
+		if strings.HasPrefix(d.Name(), ".") {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		key := filepath.ToSlash(rel)

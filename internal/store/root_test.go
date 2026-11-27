@@ -3,9 +3,11 @@ package store
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -317,4 +319,78 @@ func TestRootAllowWhitelist(t *testing.T) {
 			t.Fatalf("重指向白名单内应允许: %v", err)
 		}
 	})
+}
+
+func TestDeleteModeTrash(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "trash-bucket")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newTestStore(t)
+	s.SetRootAllow([]string{base})
+	s.SetDeleteMode("trash")
+	if _, err := s.CreateBucketAt("trash-bucket", root); err != nil {
+		t.Fatal(err)
+	}
+
+	putObject(t, s, "trash-bucket", "a/b.txt", "hello")
+	if _, err := s.DeleteObject("trash-bucket", "a/b.txt"); err != nil {
+		t.Fatalf("删除失败: %v", err)
+	}
+
+	// 原位置应消失
+	if _, err := os.Stat(filepath.Join(root, "a", "b.txt")); !os.IsNotExist(err) {
+		t.Fatal("原文件应已被移走")
+	}
+
+	// .trash 下应能找到（按日期分目录）
+	var found string
+	filepath.WalkDir(filepath.Join(root, ".trash"), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), "b.txt") {
+			found = p
+		}
+		return nil
+	})
+	if found == "" {
+		t.Fatal("文件未被移入 .trash")
+	}
+
+	// 关键：.trash 里的文件不应出现在 S3 列表里
+	res, err := s.ListObjects("trash-bucket", "", "", "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range res.Objects {
+		if strings.Contains(o.Key, ".trash") {
+			t.Fatalf(".trash 内容泄露到 S3 列表: %s", o.Key)
+		}
+	}
+	if len(res.Objects) != 0 {
+		t.Fatalf("删除后列表应为空，实际 %d 项", len(res.Objects))
+	}
+}
+
+func TestDeleteModeDelete(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "del-bucket")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestStore(t)
+	s.SetRootAllow([]string{base})
+	if _, err := s.CreateBucketAt("del-bucket", root); err != nil {
+		t.Fatal(err)
+	}
+	putObject(t, s, "del-bucket", "x.txt", "hi")
+	if _, err := s.DeleteObject("del-bucket", "x.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "x.txt")); !os.IsNotExist(err) {
+		t.Fatal("默认模式下文件应被真正删除")
+	}
+	if _, err := os.Stat(filepath.Join(root, ".trash")); !os.IsNotExist(err) {
+		t.Fatal("默认模式不应创建 .trash")
+	}
 }

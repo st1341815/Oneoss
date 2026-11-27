@@ -28,6 +28,7 @@ var (
 	ErrInvalidKey        = errors.New("invalid object key")
 	ErrKeyNotFound       = errors.New("access key not found")
 	ErrKeyExists         = errors.New("access key already exists")
+	ErrDataDirBusy       = errors.New("data directory is locked by another instance")
 )
 
 var bucketNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
@@ -50,6 +51,9 @@ type Store struct {
 	// rootAllow 是目录桶的白名单。为空表示不限制（仅 fpk 旧版行为）。
 	rootAllow []string
 
+	// deleteMode 控制目录桶删除对象的行为：delete（默认）| trash
+	deleteMode string
+
 	statsMu  sync.Mutex
 	statsAt  time.Time
 	statsVal Stats
@@ -69,6 +73,11 @@ func Open(dataDir string) (*Store, error) {
 	}
 	db, err := bolt.Open(filepath.Join(dataDir, "meta.db"), 0o600, &bolt.Options{Timeout: 10 * time.Second})
 	if err != nil {
+		// bbolt 是单写者：同一数据卷起两个实例时，第二个会等锁超时。
+		// 原始错误只有 "timeout" 两个字，对用户毫无信息量。
+		if errors.Is(err, bolt.ErrTimeout) {
+			return nil, fmt.Errorf("%w（%v）", ErrDataDirBusy, err)
+		}
 		return nil, err
 	}
 	s := &Store{db: db, dataDir: dataDir}
@@ -95,6 +104,15 @@ func (s *Store) DataDir() string { return s.dataDir }
 // 之前调用，否则早期请求不受限制。
 func (s *Store) SetRootAllow(allow []string) {
 	s.rootAllow = append([]string(nil), allow...)
+}
+
+// SetDeleteMode 设置目录桶的删除行为。trash 表示移入 <root>/.trash/<日期>/，
+// 同一文件系统内 rename，不产生额外 IO。
+func (s *Store) SetDeleteMode(mode string) {
+	if mode != deleteModeTrash {
+		mode = deleteModeDelete
+	}
+	s.deleteMode = mode
 }
 
 // WriteSnapshot streams a consistent copy of the metadata database. bbolt

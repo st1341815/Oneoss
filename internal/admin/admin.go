@@ -193,7 +193,12 @@ func (a *Admin) serveFile(w http.ResponseWriter, r *http.Request, name string) {
 	}
 	f, err := a.assets.Open(assetName(name))
 	if err != nil {
-		// SPA fallback for hash-less deep links.
+		// 带扩展名的资源缺失就老实报 404：SPA fallback 只服务于无扩展名的
+		// 深链接。否则 CSS/JS 404 会返回 200 + HTML，排错时极具误导性。
+		if filepath.Ext(name) != "" {
+			http.NotFound(w, r)
+			return
+		}
 		f, err = a.assets.Open("index.html")
 		if err != nil {
 			http.NotFound(w, r)

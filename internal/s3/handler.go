@@ -626,12 +626,21 @@ func (s *Server) handleGetObject(w http.ResponseWriter, r *http.Request, bucket,
 
 func (s *Server) handleCopyObject(w http.ResponseWriter, r *http.Request, bucket, key string, ai *authInfo) error {
 	src := r.Header.Get("x-amz-copy-source")
-	src, _ = url.QueryUnescape(src)
+	// path 语义解码：QueryUnescape 会把 + 解成空格，导致对象键里的 +
+	// （如 IMG+001.jpg）被判成 NoSuchKey。
+	if unescaped, err := url.PathUnescape(src); err == nil {
+		src = unescaped
+	}
 	src = strings.TrimPrefix(src, "/")
 	srcBucket, srcKey, _ := strings.Cut(src, "/")
 	srcKey, _, _ = strings.Cut(srcKey, "?")
 	if srcBucket == "" || srcKey == "" {
 		return errInvalidArgument.withMessage("Invalid x-amz-copy-source.")
+	}
+	// 源桶也必须在密钥作用域内：authorize() 只看 URL 路径里的桶，
+	// 而 copy-source 的桶藏在 header 里，不校验就能越权读别的桶。
+	if ai != nil && !ai.allowsBucket(srcBucket) {
+		return errAccessDenied.withMessage("This access key is not allowed to access the source bucket.")
 	}
 	f, srcMeta, err := s.Store.OpenObject(srcBucket, srcKey)
 	if err != nil {

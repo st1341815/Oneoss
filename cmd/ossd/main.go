@@ -65,7 +65,13 @@ func main() {
 
 	st, err := store.Open(cfg.DataDir)
 	if err != nil {
-		logger.Error("open data store", "error", err, "dataDir", cfg.DataDir)
+		if errors.Is(err, store.ErrDataDirBusy) {
+			logger.Error("数据目录已被另一个 oneoss 实例占用",
+				"dataDir", cfg.DataDir,
+				"hint", "bbolt 是单写者：同一数据卷不能起两个容器或进程")
+		} else {
+			logger.Error("打开数据存储失败", "error", err, "dataDir", cfg.DataDir)
+		}
 		os.Exit(1)
 	}
 	defer st.Close()
@@ -77,6 +83,7 @@ func main() {
 
 	// 目录白名单必须在任何建桶请求之前生效。
 	st.SetRootAllow(cfg.EffectiveRootAllow())
+	st.SetDeleteMode(cfg.DeleteMode)
 
 	if err := bootstrapKey(st, cfg, logger); err != nil {
 		logger.Error("引导访问密钥失败", "error", err)

@@ -182,7 +182,7 @@ func (s *Store) ensureRootUsable(name, root string) error {
 	if err != nil || !fi.IsDir() {
 		return ErrInvalidRootPath
 	}
-	probe, err := os.CreateTemp(root, ".fnos-oss-probe-*")
+	probe, err := os.CreateTemp(root, ".oneoss-probe-*")
 	if err != nil {
 		return fmt.Errorf("%w: 应用没有该目录的写入权限", ErrInvalidRootPath)
 	}

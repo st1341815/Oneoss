@@ -34,7 +34,7 @@ func Default() Config {
 	return Config{
 		ListenHost:    "0.0.0.0",
 		Port:          9100,
-		GatewayPrefix: "/app/fnos-oss",
+		GatewayPrefix: "/app/oneoss",
 		DataDir:       "./data",
 		Region:        "us-east-1",
 		LogLevel:      "info",

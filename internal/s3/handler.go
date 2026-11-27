@@ -90,7 +90,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec := &responseRecorder{ResponseWriter: w}
 	reqID := newRequestID()
 	rec.Header().Set("x-amz-request-id", reqID)
-	rec.Header().Set("Server", "fnos-oss")
+	rec.Header().Set("Server", "oneoss")
 
 	var ai *authInfo
 	defer func() {

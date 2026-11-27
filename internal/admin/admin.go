@@ -426,7 +426,7 @@ func (a *Admin) handleCreateBucket(w http.ResponseWriter, r *http.Request) {
 // It is diagnostic only: a missing token or socket must not break the console,
 // so failures are returned as data with available=false.
 func (a *Admin) handleSharedFolders(w http.ResponseWriter, r *http.Request) {
-	paths, err := trimapi.SharedFolders(r.Context(), "fnos-oss")
+	paths, err := trimapi.SharedFolders(r.Context(), "oneoss")
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"available": false,
@@ -457,7 +457,7 @@ func (a *Admin) handleBackup(w http.ResponseWriter, r *http.Request) {
 	switch scope {
 	case "meta":
 		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "fnos-oss-meta-" + stamp + ".db"}))
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "oneoss-meta-" + stamp + ".db"}))
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_ = a.Store.WriteSnapshot(w)
@@ -469,7 +469,7 @@ func (a *Admin) handleBackup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/gzip")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "fnos-oss-backup-" + stamp + ".tar.gz"}))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "oneoss-backup-" + stamp + ".tar.gz"}))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
@@ -479,7 +479,7 @@ func (a *Admin) handleBackup(w http.ResponseWriter, r *http.Request) {
 
 	// The snapshot has no known length up front, so buffer it once. meta.db is
 	// small; object blobs are streamed straight from disk.
-	snap, err := os.CreateTemp("", "fnos-oss-meta-*.db")
+	snap, err := os.CreateTemp("", "oneoss-meta-*.db")
 	if err != nil {
 		return
 	}

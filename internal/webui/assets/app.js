@@ -22,7 +22,7 @@
     activity: [],
     revealedSecrets: new Set(),
     connectTab: "aws",
-    bannerDismissed: sessionStorage.getItem("fnos-oss-banner") === "1",
+    bannerDismissed: sessionStorage.getItem("oneoss-banner") === "1",
     prefixFilter: "",
   };
 
@@ -139,7 +139,7 @@
   // getPlatformConfig().theme and the "os/theme" host event. "auto" prefers
   // those, falls back to sniffing a same-origin desktop iframe, then the OS
   // preference. A manual choice in the top bar or settings overrides all.
-  const THEME_KEY = "fnos-oss-theme";
+  const THEME_KEY = "oneoss-theme";
   const THEME_MODES = ["auto", "light", "dark"];
   let sdkTheme = "";
 
@@ -1698,7 +1698,7 @@ const url = await getSignedUrl(
         }
         case "help": helpModal(); break;
         case "copy": await copyText(el.dataset.copy || ""); break;
-        case "dismiss-banner": state.bannerDismissed = true; sessionStorage.setItem("fnos-oss-banner", "1"); await route(); break;
+        case "dismiss-banner": state.bannerDismissed = true; sessionStorage.setItem("oneoss-banner", "1"); await route(); break;
         case "new-bucket": newBucketModal(); break;
         case "bucket-root": bucketRootModal(decodeURIComponent(el.dataset.bucket), el.dataset.root || ""); break;
         case "download-backup": {

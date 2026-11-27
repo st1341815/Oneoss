@@ -47,17 +47,17 @@ for pair in ${ARCHS:-amd64:x86 arm64:arm}; do
     echo "==> 编译 linux/$GOARCH_NAME"
     CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH_NAME" go build -trimpath \
         -ldflags "-s -w -X oneoss/internal/version.Version=$VERSION" \
-        -o "$STAGE/app/fnososs" ./cmd/ossd
+        -o "$STAGE/app/oneoss" ./cmd/ossd
 
     sed -i "s/^platform[[:space:]]*=.*/platform=$PKG_ARCH/" "$STAGE/manifest"
-    chmod +x "$STAGE/app/fnososs"
+    chmod +x "$STAGE/app/oneoss"
 
     echo "==> 打包 $PKG_ARCH"
     (cd "$DIST" && "$FNPACK" build --directory "$STAGE")
-    mv -f "$DIST/fnos-oss.fpk" "$DIST/fnos-oss_${VERSION}_${PKG_ARCH}.fpk"
+    mv -f "$DIST/oneoss.fpk" "$DIST/oneoss_${VERSION}_${PKG_ARCH}.fpk"
     echo "==> 修正包内文件权限"
-    go run ./tools/fixfpk "$DIST/fnos-oss_${VERSION}_${PKG_ARCH}.fpk"
-    echo "==> $DIST/fnos-oss_${VERSION}_${PKG_ARCH}.fpk"
+    go run ./tools/fixfpk "$DIST/oneoss_${VERSION}_${PKG_ARCH}.fpk"
+    echo "==> $DIST/oneoss_${VERSION}_${PKG_ARCH}.fpk"
 done
 
 echo "完成。安装包位于 $DIST"

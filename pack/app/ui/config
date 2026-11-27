@@ -1,13 +1,13 @@
 {
   ".url": {
-    "fnos-oss.main": {
+    "oneoss.main": {
       "title": "轻量对象存储",
       "icon": "images/icon_{0}.png",
       "type": "iframe",
       "protocol": "",
-      "gatewayPrefix": "/app/fnos-oss",
+      "gatewayPrefix": "/app/oneoss",
       "gatewaySocket": "app.sock",
-      "url": "/app/fnos-oss",
+      "url": "/app/oneoss",
       "allUsers": false,
       "control": {
         "accessPerm": "readonly"

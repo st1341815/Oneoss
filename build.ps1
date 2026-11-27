@@ -79,7 +79,7 @@ try {
         $env:GOOS = "linux"
         $env:GOARCH = $goarch
         $env:CGO_ENABLED = "0"
-        $binary = Join-Path $stage "app/fnososs"
+        $binary = Join-Path $stage "app/oneoss"
         & go build -trimpath -ldflags "-s -w -X oneoss/internal/version.Version=$Version" -o $binary ./cmd/ossd
         if ($LASTEXITCODE -ne 0) { throw "go build 失败：linux/$goarch" }
 
@@ -105,9 +105,9 @@ try {
         } finally {
             Pop-Location
         }
-        $out = Join-Path $dist "fnos-oss.fpk"
+        $out = Join-Path $dist "oneoss.fpk"
         if (-not (Test-Path $out)) { throw "未找到 fnpack 输出：$out" }
-        $final = Join-Path $dist "fnos-oss_${Version}_${archName}.fpk"
+        $final = Join-Path $dist "oneoss_${Version}_${archName}.fpk"
         Move-Item -Force $out $final
 
         # Windows has no POSIX mode bits, so fnpack packages everything as 0666.

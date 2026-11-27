@@ -2,7 +2,7 @@
 # fnOS object storage runtime control.
 set -u
 
-BIN="${TRIM_APPDEST}/fnososs"
+BIN="${TRIM_APPDEST}/oneoss"
 CFG="${TRIM_PKGETC}/oss.json"
 VAR="${TRIM_PKGVAR}"
 PID="${VAR}/app.pid"
@@ -48,7 +48,7 @@ write_config() {
   "listen_host": "0.0.0.0",
   "port": ${port},
   "socket_path": "${SOCK}",
-  "gateway_prefix": "/app/fnos-oss",
+  "gateway_prefix": "/app/oneoss",
   "data_dir": "${DATA}",
   "region": "us-east-1",
   "log_level": "info"

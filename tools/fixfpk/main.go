@@ -129,7 +129,7 @@ func outerMode(name string, hdr *tar.Header) int64 {
 	if strings.HasPrefix(clean, "cmd/") {
 		return execMode
 	}
-	if clean == "app/fnososs" {
+	if clean == "app/oneoss" {
 		return execMode
 	}
 	return regularMode
@@ -140,7 +140,7 @@ func innerMode(name string, hdr *tar.Header) int64 {
 		return dirMode
 	}
 	clean := path.Clean(strings.TrimPrefix(name, "./"))
-	if clean == "fnososs" {
+	if clean == "oneoss" {
 		return execMode
 	}
 	return regularMode

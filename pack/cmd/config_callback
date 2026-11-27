@@ -28,7 +28,7 @@ cat > "${TMP}" <<EOF
   "listen_host": "0.0.0.0",
   "port": ${PORT},
   "socket_path": "${TRIM_APPDEST}/app.sock",
-  "gateway_prefix": "/app/fnos-oss",
+  "gateway_prefix": "/app/oneoss",
   "data_dir": "${TRIM_PKGVAR}/data",
   "region": "us-east-1",
   "log_level": "info"

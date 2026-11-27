@@ -77,7 +77,7 @@ func readTar(t *testing.T, data []byte) map[string]*tar.Header {
 
 func TestRewriteOuterModes(t *testing.T) {
 	inner := buildTar(t, []entry{
-		{name: "fnososs", mode: 0o666, data: "binary"},
+		{name: "oneoss", mode: 0o666, data: "binary"},
 		{name: "ui/", mode: 0o777, dir: true},
 		{name: "ui/config", mode: 0o666, data: "{}"},
 		{name: "ui/images/icon.png", mode: 0o666, data: "png"},
@@ -88,7 +88,7 @@ func TestRewriteOuterModes(t *testing.T) {
 		{name: "cmd/", mode: 0o777, dir: true},
 		{name: "cmd/main", mode: 0o666, data: "#!/bin/bash"},
 		{name: "cmd/install_callback", mode: 0o666, data: "#!/bin/bash"},
-		{name: "manifest", mode: 0o666, data: "appname=fnos-oss"},
+		{name: "manifest", mode: 0o666, data: "appname=oneoss"},
 		{name: "app.tgz", mode: 0o666, data: string(appTgz)},
 	})
 
@@ -123,7 +123,7 @@ func TestRewriteOuterModes(t *testing.T) {
 	zr.Close()
 
 	innerWant := map[string]int64{
-		"fnososs":            execMode,
+		"oneoss":            execMode,
 		"ui/":                dirMode,
 		"ui/config":          regularMode,
 		"ui/images/icon.png": regularMode,
@@ -141,12 +141,12 @@ func TestRewriteOuterModes(t *testing.T) {
 
 func TestFixFile(t *testing.T) {
 	inner := buildTar(t, []entry{
-		{name: "fnososs", mode: 0o666, data: "binary"},
+		{name: "oneoss", mode: 0o666, data: "binary"},
 		{name: "ui/config", mode: 0o666, data: "{}"},
 	})
 	pkgTar := buildTar(t, []entry{
 		{name: "cmd/main", mode: 0o666, data: "#!/bin/bash"},
-		{name: "manifest", mode: 0o666, data: "appname=fnos-oss"},
+		{name: "manifest", mode: 0o666, data: "appname=oneoss"},
 		{name: "app.tgz", mode: 0o666, data: string(buildGz(t, inner))},
 	})
 
@@ -187,8 +187,8 @@ func TestFixFile(t *testing.T) {
 	}
 	innerEntries := readTar(t, mustReadAll(t, innerZr))
 	innerZr.Close()
-	if got := innerEntries["fnososs"].Mode; got != execMode {
-		t.Errorf("fnososs mode = %#o, want %#o", got, execMode)
+	if got := innerEntries["oneoss"].Mode; got != execMode {
+		t.Errorf("oneoss mode = %#o, want %#o", got, execMode)
 	}
 }
 

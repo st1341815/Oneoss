@@ -26,14 +26,14 @@ mkdir -p "${TRIM_PKGETC}" "${TRIM_PKGVAR}/data" || {
     exit 1
 }
 
-chmod +x "${TRIM_APPDEST}/fnososs" 2>/dev/null || true
+chmod +x "${TRIM_APPDEST}/oneoss" 2>/dev/null || true
 
 cat > "${TRIM_PKGETC}/oss.json.tmp" <<EOF
 {
   "listen_host": "0.0.0.0",
   "port": ${PORT},
   "socket_path": "${TRIM_APPDEST}/app.sock",
-  "gateway_prefix": "/app/fnos-oss",
+  "gateway_prefix": "/app/oneoss",
   "data_dir": "${TRIM_PKGVAR}/data",
   "region": "us-east-1",
   "log_level": "info"

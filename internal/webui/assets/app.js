@@ -756,7 +756,7 @@ aws --endpoint-url ${endpoint} s3 mb s3://mybucket
 aws --endpoint-url ${endpoint} s3 cp ./photo.jpg s3://mybucket/photos/photo.jpg
 aws --endpoint-url ${endpoint} s3 presign s3://mybucket/photos/photo.jpg --expires-in 3600`,
       rclone: `# rclone.conf
-[fnos-oss]
+[oneoss]
 type = s3
 provider = Other
 access_key_id = ${k.accessKey}
@@ -766,9 +766,9 @@ region = ${region}
 force_path_style = true
 
 # 命令示例
-rclone lsd fnos-oss:
-rclone copy ./data fnos-oss:mybucket/data
-rclone mount fnos-oss:mybucket Z: --vfs-cache-mode writes`,
+rclone lsd oneoss:
+rclone copy ./data oneoss:mybucket/data
+rclone mount oneoss:mybucket Z: --vfs-cache-mode writes`,
       boto3: `import boto3
 from botocore.config import Config
 
@@ -1096,7 +1096,7 @@ TLS             局域网 http，公网请使用 https 反代`,
             <li><b>配置客户端。</b>Endpoint 填 <code class="mono">${esc(endpoint)}</code>，寻址方式必须为 path style，签名使用 AWS Signature V4。</li>
             <li><b>开始使用。</b>新建存储桶后即可上传、浏览和生成分享链接。</li>
           </ol>
-          <p class="docs-note">管理端地址 <code class="mono">/app/fnos-oss</code> 只能通过飞牛桌面或统一网关进入；S3 端口不提供管理界面。</p>`,
+          <p class="docs-note">管理端地址 <code class="mono">/app/oneoss</code> 只能通过飞牛桌面或统一网关进入；S3 端口不提供管理界面。</p>`,
       },
       {
         id: "clients",
@@ -1112,7 +1112,7 @@ TLS             局域网 http，公网请使用 https 反代`,
             <div class="row"><span class="k">传输加密</span><span class="v">${ov.publicEndpoint ? "由反向代理提供 HTTPS" : "HTTP，仅限可信局域网"}</span></div>
           </div>
           <h5>rclone</h5>
-          ${code(`[fnos-oss]
+          ${code(`[oneoss]
 type = s3
 provider = Other
 access_key_id = <Access Key>
@@ -1120,9 +1120,9 @@ secret_access_key = <Secret Key>
 endpoint = ${endpoint}
 region = ${region}
 force_path_style = true`)}
-          ${code(`rclone lsd fnos-oss:
-rclone copy ./data fnos-oss:mybucket/data
-rclone mount fnos-oss:mybucket /mnt/oss --vfs-cache-mode writes`)}
+          ${code(`rclone lsd oneoss:
+rclone copy ./data oneoss:mybucket/data
+rclone mount oneoss:mybucket /mnt/oss --vfs-cache-mode writes`)}
           <h5>AWS CLI</h5>
           ${code(`export AWS_ACCESS_KEY_ID='<Access Key>'
 export AWS_SECRET_ACCESS_KEY='<Secret Key>'
@@ -1285,7 +1285,7 @@ const url = await getSignedUrl(
         title: "客户端案例",
         body: `
           <h4>客户端案例：Typecho 博客插件</h4>
-          <p>开源插件 <a href="https://github.com/Contribuv/Typecho-fnos-oss" target="_blank" rel="noopener">Contribuv/Typecho-fnos-oss</a> 把 Typecho 的附件直接写入 fnos-oss，支持直链、预签名、代理三种访问方式，可作为 PHP 应用或图床对接的完整参考。</p>
+          <p>开源插件 <a href="https://github.com/Contribuv/Typecho-fnos-oss" target="_blank" rel="noopener">Contribuv/Typecho-fnos-oss</a> 把 Typecho 的附件直接写入 oneoss，支持直链、预签名、代理三种访问方式，可作为 PHP 应用或图床对接的完整参考。</p>
           <ul class="docs-list">
             <li>适用 Typecho 1.3.x，PHP 7.4+，需要 <code class="mono">curl</code> 扩展。</li>
             <li>纯 PHP 实现 SigV4，不依赖 Composer 或 AWS SDK。</li>
@@ -1297,7 +1297,7 @@ const url = await getSignedUrl(
             <li>解压后把 <code class="mono">FnosOss</code> 目录放到 Typecho 的 <code class="mono">usr/plugins/</code>。</li>
             <li>后台「控制台 → 插件」启用，进入设置填写 S3 参数，最后点「测试连接」自检。</li>
           </ol>
-          <h5>fnos-oss 侧准备</h5>
+          <h5>oneoss 侧准备</h5>
           <ol class="docs-steps">
             <li>新建存储桶，例如 <code class="mono">typecho</code>。</li>
             <li>新建访问密钥并绑定该桶；如果插件开启「自动创建存储桶」，密钥需要保持全部桶。</li>
@@ -1305,9 +1305,9 @@ const url = await getSignedUrl(
           </ol>
           <h5>配置要点</h5>
           <ul class="docs-list">
-            <li><b>Endpoint：</b>服务器访问地址，例如 <code class="mono">http://192.168.1.10:9100</code>，不要带 <code class="mono">/app/fnos-oss</code>。</li>
+            <li><b>Endpoint：</b>服务器访问地址，例如 <code class="mono">http://192.168.1.10:9100</code>，不要带 <code class="mono">/app/oneoss</code>。</li>
             <li><b>公网 Endpoint：</b>浏览器访问地址，例如 <code class="mono">https://file.example.com:7755</code>；留空则用 Endpoint。</li>
-            <li><b>Region：</b><code class="mono">us-east-1</code>，与 fnos-oss 设置一致。</li>
+            <li><b>Region：</b><code class="mono">us-east-1</code>，与 oneoss 设置一致。</li>
             <li><b>对象前缀：</b>默认 <code class="mono">typecho</code>，对象键形如 <code class="mono">typecho/2026/11/xxxx.png</code>。</li>
           </ul>
           <h5>三种访问方式</h5>
@@ -1340,20 +1340,20 @@ const url = await getSignedUrl(
           <p>桶、密钥与对象索引都保存在 <code class="mono">meta.db</code> 中，可以随数据目录整体搬走；密钥为明文存储，迁移后无需重新创建。</p>
           <div class="callout" style="margin:10px 0 14px">
             <b>数据库放哪里：</b>旧机的数据库是 <code class="mono">${esc(dataDir)}/meta.db</code>。新机的固定位置是
-            <code class="mono">/volX/@appdata/fnos-oss/data/meta.db</code>，其中 <code class="mono">X</code> 是应用安装所在的存储空间编号（一般是 <code class="mono">1</code>）。
+            <code class="mono">/volX/@appdata/oneoss/data/meta.db</code>，其中 <code class="mono">X</code> 是应用安装所在的存储空间编号（一般是 <code class="mono">1</code>）。
             该目录在文件管理器里默认隐藏，可在“设置 → 关于 → 数据位置”核对当前机器的实际路径。
           </div>
           <ol class="docs-steps">
             <li><b>旧机</b>：应用中心停止“轻量对象存储”，再到“设置 → 备份与恢复”下载完整备份（<code class="mono">.tar.gz</code>）或 <code class="mono">meta.db</code>。</li>
             <li><b>新机</b>：安装同版本并启动一次，让系统建好数据卷与专用应用用户，然后再次停止。这一步不能省，否则目标目录不存在、属主也不对。</li>
             <li><b>恢复完整备份</b>：上传到新机后解包到<b>数据目录本身</b>，不要多套一层目录：
-              <br><code class="mono">sudo tar -C /volX/@appdata/fnos-oss/data -xzf fnos-oss-backup-日期.tar.gz</code>
+              <br><code class="mono">sudo tar -C /volX/@appdata/oneoss/data -xzf oneoss-backup-日期.tar.gz</code>
               <br>包内顶层就是 <code class="mono">meta.db</code>、<code class="mono">objects/</code>、<code class="mono">uploads/</code>。</li>
-            <li><b>只恢复 meta.db</b>：把下载到的 <code class="mono">fnos-oss-meta-日期.db</code> 改名为 <code class="mono">meta.db</code>，覆盖
-              <code class="mono">/volX/@appdata/fnos-oss/data/meta.db</code>。它只恢复桶、密钥与对象索引，对象文件仍需另外拷贝
+            <li><b>只恢复 meta.db</b>：把下载到的 <code class="mono">oneoss-meta-日期.db</code> 改名为 <code class="mono">meta.db</code>，覆盖
+              <code class="mono">/volX/@appdata/oneoss/data/meta.db</code>。它只恢复桶、密钥与对象索引，对象文件仍需另外拷贝
               <code class="mono">objects/</code>，否则会出现“列表有对象、下载却 404”。</li>
             <li><b>修正属主</b>：
-              <br><code class="mono">sudo chown -R --reference=/volX/@appdata/fnos-oss/data /volX/@appdata/fnos-oss/data</code>
+              <br><code class="mono">sudo chown -R --reference=/volX/@appdata/oneoss/data /volX/@appdata/oneoss/data</code>
               <br>属主不对时，表现为桶里是空的、或写入报权限错误。</li>
             <li><b>启动应用</b>，然后进入绑定了飞牛文件夹的桶，点击“存储位置”改成新机器上的实际目录。这里只改指向，不移动文件。</li>
           </ol>
@@ -1392,7 +1392,7 @@ const url = await getSignedUrl(
           <aside class="docs-toc">
             <div class="docs-toc-title">目录</div>
             ${docs.map((d) => `<button data-act="doc-jump" data-doc="${d.id}">${esc(d.title)}</button>`).join("")}
-            <a class="docs-download" href="assets/developer-guide.md" download="fnos-oss-developer-guide.md" title="下载 Markdown 格式的开发者文档">${icon("download")}<span>下载开发者文档</span></a>
+            <a class="docs-download" href="assets/developer-guide.md" download="oneoss-developer-guide.md" title="下载 Markdown 格式的开发者文档">${icon("download")}<span>下载开发者文档</span></a>
           </aside>
           <div class="docs-main help-body">
             ${docs.map((d) => `<section id="doc-${d.id}">${d.body}</section>`).join("")}
@@ -1566,14 +1566,70 @@ const url = await getSignedUrl(
     }
   }
 
+  // 容器版：/api/roots 列出 OSS_ROOTS 下的一级目录。
+  // fpk 版没有 /buckets，接口返回 available=false，此时回落到飞牛目录选择器。
+  async function loadMountRoots() {
+    try {
+      const data = await api("/api/roots");
+      if (data && data.available && Array.isArray(data.paths) && data.paths.length) return data;
+    } catch (e) {
+      // 接口不可用就走 SDK / 手输
+    }
+    return null;
+  }
+
+  function showMountPicker(input, data) {
+    const html = `
+      <div class="field">
+        <label>选择挂载目录</label>
+        <div class="root-list">
+          ${data.paths.map((p) => `
+            <button type="button" class="root-item" data-path="${esc(p.path)}" ${p.boundTo ? "disabled" : ""}>
+              <span class="root-name">${esc(p.name)}</span>
+              <span class="root-path mono">${esc(p.path)}</span>
+              ${p.boundTo ? `<span class="badge warn">已绑定 ${esc(p.boundTo)}</span>` : ""}
+            </button>`).join("")}
+        </div>
+        <p class="help">目录来自容器内的 <code class="mono">${esc(data.base)}</code>，对象会以真实文件写入该目录。</p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" data-modal-cancel>取消</button>
+        <button type="button" class="btn btn-soft" data-manual>手动输入路径</button>
+      </div>`;
+    const mask = modal(html);
+    mask.addEventListener("click", (ev) => {
+      const item = ev.target.closest("[data-path]");
+      if (item && !item.disabled) {
+        input.value = item.dataset.path;
+        closeModal();
+        toast("已选择 " + item.dataset.path, "ok");
+        return;
+      }
+      if (ev.target.closest("[data-manual]")) {
+        closeModal();
+        input.readOnly = false;
+        input.focus();
+      }
+    });
+  }
+
   async function pickBucketFolder() {
     const input = document.getElementById("bucket-root");
     if (!input) return;
+
+    // 1) 容器版优先：直接列挂载点，点一下选中
+    const mounts = await loadMountRoots();
+    if (mounts) {
+      showMountPicker(input, mounts);
+      return;
+    }
+
+    // 2) fpk 版：飞牛目录选择器
     try {
       const sdk = await loadTrimSDK();
       if (sdk.ready) await sdk.ready();
       if (sdk.isStandaloneWeb) {
-        allowManualRoot("目录选择需要在飞牛桌面中打开本应用，可直接输入已授权的绝对路径");
+        allowManualRoot("请从挂载目录列表选择，或直接输入容器内路径（如 /buckets/photos）");
         return;
       }
       const res = await sdk.pickSharedFile({ title: "选择存储目录", okText: "授权并选择" });

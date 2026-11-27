@@ -643,3 +643,21 @@ body.nav-lock { overflow: hidden; }
   .breadcrumb button:active { color: var(--primary); }
   .docs-toc button:active { background: var(--surface-3); color: var(--text); }
 }
+
+/* 挂载点选择器（Docker 版）：从 OSS_ROOTS 扫描出的目录列表 */
+.root-list { display: grid; gap: 6px; max-height: 320px; overflow: auto; margin: 2px 0; }
+.root-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 10px 12px; text-align: left; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 9px;
+  background: var(--surface-2); color: var(--text);
+  font: inherit; transition: border-color .15s, background .15s;
+}
+.root-item:hover:not(:disabled) { border-color: var(--primary); background: var(--primary-soft); }
+.root-item:disabled { opacity: .55; cursor: not-allowed; }
+.root-item .root-name { font-weight: 550; }
+.root-item .root-path { color: var(--text-3); font-size: 11.5px; margin-left: auto; }
+@media (max-width: 560px) {
+  .root-item { flex-wrap: wrap; }
+  .root-item .root-path { margin-left: 0; width: 100%; }
+}

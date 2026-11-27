@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -78,19 +79,66 @@ type Admin struct {
 	Cfg      config.Config
 	Started  time.Time
 	Activity *Activity
+	Auth     Authenticator
+	Logger   *slog.Logger
 	assets   fs.FS
 }
 
-func New(st *store.Store, cfg config.Config, started time.Time, act *Activity) *Admin {
+func New(st *store.Store, cfg config.Config, started time.Time, act *Activity,
+	auth Authenticator, logger *slog.Logger) *Admin {
 	sub, err := fs.Sub(webui.Assets, "assets")
 	if err != nil {
 		panic(err)
 	}
-	return &Admin{Store: st, Cfg: cfg, Started: started, Activity: act, assets: sub}
+	if auth == nil {
+		// 调用方必须显式提供认证实现；静默降级成"无认证"是最危险的默认值。
+		panic("admin.New: Authenticator 不能为 nil")
+	}
+	return &Admin{
+		Store: st, Cfg: cfg, Started: started, Activity: act,
+		Auth: auth, Logger: logger, assets: sub,
+	}
 }
 
 func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := a.adminPath(r.URL.Path)
+
+	// ── 白名单区：必须物理位于认证之前 ──────────────────────
+	// Docker healthcheck 用 wget，不带凭据。这两个分支一旦挪到认证
+	// 之后，容器会被自己判成 unhealthy 并反复重启。
+	if p == "/healthz" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+		return
+	}
+	if p == "/api/session" {
+		a.handleSession(w, r)
+		return
+	}
+	// ────────────────────────────────────────────────────────
+
+	// ── 认证区 ──────────────────────────────────────────────
+	ident, ok := a.Auth.Identify(r)
+	if !ok {
+		a.Auth.Challenge(w)
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error": "需要认证：请输入管理端账号密码",
+			"code":  "unauthorized",
+		})
+		return
+	}
+	if !ident.Admin {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"error": "需要管理员权限",
+			"code":  "admin_required",
+		})
+		return
+	}
+	r = r.WithContext(withIdentity(r.Context(), ident))
+	// ────────────────────────────────────────────────────────
+
 	if strings.HasPrefix(p, "/api/") {
 		a.serveAPI(w, r, p)
 		return
@@ -100,6 +148,21 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.serveFile(w, r, strings.TrimPrefix(p, "/"))
+}
+
+// handleSession 永远返回 200，让前端能区分"没认证"和"认证了但没权限"。
+func (a *Admin) handleSession(w http.ResponseWriter, r *http.Request) {
+	ident, ok := a.Auth.Identify(r)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user": map[string]any{
+			"name": ident.Name,
+			"uid":  ident.UID,
+		},
+		"isAdmin": ident.Admin,
+		"authed":  ok,
+		"via":     ident.Via,
+		"version": version.Version,
+	})
 }
 
 func (a *Admin) adminPath(p string) string {
@@ -167,60 +230,9 @@ func (a *Admin) serveFile(w http.ResponseWriter, r *http.Request, name string) {
 	_, _ = w.Write(data)
 }
 
-// gatewayUser reads the identity headers that fnOS injects at the unified
-// gateway. Direct socket access without these headers is rejected.
-func (a *Admin) gatewayUser(r *http.Request) (username string, uid string, admin bool, ok bool) {
-	username = r.Header.Get("X-Trim-Username")
-	uid = r.Header.Get("X-Trim-Userid")
-	admin = strings.EqualFold(r.Header.Get("X-Trim-Isadmin"), "true")
-	if username != "" || uid != "" {
-		return username, uid, admin, true
-	}
-	if a.Cfg.DevMode {
-		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		ip := net.ParseIP(host)
-		if ip != nil && ip.IsLoopback() {
-			return "dev", "0", true, true
-		}
-	}
-	return "", "", false, false
-}
-
-func (a *Admin) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
-	_, _, admin, ok := a.gatewayUser(r)
-	if !ok {
-		writeJSON(w, http.StatusForbidden, map[string]any{
-			"error": "请从飞牛 fnOS 桌面打开本应用。管理端仅允许通过飞牛统一网关访问。",
-			"code":  "gateway_required",
-		})
-		return false
-	}
-	if !admin {
-		writeJSON(w, http.StatusForbidden, map[string]any{
-			"error": "需要飞牛管理员账号才能进入轻量对象存储管理端。",
-			"code":  "admin_required",
-		})
-		return false
-	}
-	return true
-}
-
+// serveAPI 只处理已认证的请求——认证与白名单在 ServeHTTP 里完成，
+// 所以这里不再重复校验。
 func (a *Admin) serveAPI(w http.ResponseWriter, r *http.Request, p string) {
-	if p == "/api/session" {
-		username, uid, admin, ok := a.gatewayUser(r)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"user":    map[string]any{"name": username, "uid": uid},
-			"isAdmin": admin,
-			"gateway": ok,
-			"version": version.Version,
-			"devMode": a.Cfg.DevMode,
-		})
-		return
-	}
-	if !a.requireAdmin(w, r) {
-		return
-	}
-
 	switch {
 	case p == "/api/overview" && r.Method == http.MethodGet:
 		a.handleOverview(w, r)
@@ -340,7 +352,7 @@ func (a *Admin) handleOverview(w http.ResponseWriter, r *http.Request) {
 			enabled++
 		}
 	}
-	username, uid, _, _ := a.gatewayUser(r)
+	ident := identityFrom(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":        version.Version,
 		"startedAt":      a.Started,
@@ -363,7 +375,7 @@ func (a *Admin) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"keys":             map[string]any{"total": len(keys), "enabled": enabled},
 		"bucketsPreview":   previewBuckets(buckets),
 		"requestsLastHour": a.Activity.CountLast(time.Hour),
-		"user":             map[string]any{"name": username, "uid": uid},
+		"user":             map[string]any{"name": ident.Name, "uid": ident.UID},
 	})
 }
 

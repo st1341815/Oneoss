@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,7 +27,10 @@ func archiveAdmin(t *testing.T) *Admin {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return New(st, config.Default(), time.Now(), NewActivity(10))
+	// 测试沿用 gateway 认证：adminGet 会带 X-Trim-* 头，
+	// 这样不必在每个用例里拼 Basic 凭据。
+	return New(st, config.Default(), time.Now(), NewActivity(10),
+		gatewayAuth{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func adminGet(t *testing.T, a *Admin, target string) *httptest.ResponseRecorder {
@@ -47,9 +51,9 @@ func TestArchiveBucketStreamsZip(t *testing.T) {
 		t.Fatalf("create bucket: %v", err)
 	}
 	files := map[string]string{
-		"readme.txt":     "hello",
-		"sub/note.txt":   "nested",
-		"中文 名称.txt": "中文内容",
+		"readme.txt":   "hello",
+		"sub/note.txt": "nested",
+		"中文 名称.txt":    "中文内容",
 	}
 	for name, body := range files {
 		full := filepath.Join(root, filepath.FromSlash(name))

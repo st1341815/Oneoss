@@ -25,7 +25,6 @@ import (
 func main() {
 	var (
 		configPath = flag.String("config", config.ConfigPath(), "path to oss.json")
-		adminAddr  = flag.String("admin-addr", os.Getenv("OSS_ADMIN_ADDR"), "optional TCP address for the admin console (development only)")
 		showVer    = flag.Bool("version", false, "print version and exit")
 	)
 	flag.Parse()
@@ -38,8 +37,23 @@ func main() {
 		fmt.Fprintf(os.Stderr, "load config: %v\n", err)
 		os.Exit(1)
 	}
+	if err := cfg.Validate(); err != nil {
+		fmt.Fprintf(os.Stderr, "invalid config: %v\n", err)
+		os.Exit(1)
+	}
 	logger := newLogger(cfg.LogLevel)
 	slog.SetDefault(logger)
+
+	// OSS_DEV 会跳过所有认证（loopback 视为管理员）。容器里没有任何
+	// "loopback"概念可言——bridge 网络的 RemoteAddr 是网关 IP——所以
+	// 这个开关在容器内直接禁用，避免有人照抄开发文档把管理端裸奔出去。
+	if cfg.DevMode {
+		if _, err := os.Stat("/.dockerenv"); err == nil {
+			logger.Error("OSS_DEV=1 在容器内被禁用：它会跳过所有认证，" +
+				"请改用 OSS_ADMIN_AUTH=basic 并设置 OSS_ADMIN_PASSWORD")
+			os.Exit(1)
+		}
+	}
 
 	st, err := store.Open(cfg.DataDir)
 	if err != nil {
@@ -60,7 +74,27 @@ func main() {
 		Store: st, Region: cfg.Region, Logger: logger,
 		OnRequest: activity.Add,
 	}
-	adminServer := admin.New(st, cfg, started, activity)
+	// 认证在启动阶段构造：配置非法（空密码、短 token、未知模式）
+	// 会让进程直接退出，而不是等到第一个请求才发现。
+	//
+	// 未监听 TCP 管理端时（fpk 版走 Unix Socket），身份由飞牛网关注入，
+	// 此时强制使用 gateway 认证——否则会误判成"basic 但没配密码"。
+	authMode := cfg.AdminAuthMode
+	if cfg.AdminAddr == "" {
+		authMode = "gateway"
+	}
+	auth, err := admin.NewAuthenticator(admin.AuthConfig{
+		Mode:     authMode,
+		User:     cfg.AdminUser,
+		Password: cfg.AdminPassword,
+		Token:    cfg.AdminToken,
+		DevMode:  cfg.DevMode,
+	})
+	if err != nil {
+		logger.Error("管理端认证配置无效", "error", err)
+		os.Exit(1)
+	}
+	adminServer := admin.New(st, cfg, started, activity, auth, logger)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -113,23 +147,23 @@ func main() {
 		}
 	}
 
-	if *adminAddr != "" {
-		aln, err := net.Listen("tcp", *adminAddr)
+	if cfg.AdminAddr != "" {
+		aln, err := net.Listen("tcp", cfg.AdminAddr)
 		if err != nil {
-			logger.Error("listen for admin console", "addr", *adminAddr, "error", err)
+			logger.Error("listen for admin console", "addr", cfg.AdminAddr, "error", err)
 			os.Exit(1)
 		}
 		adminHTTP := &http.Server{Handler: adminServer, ReadHeaderTimeout: 30 * time.Second}
 		servers = append(servers, adminHTTP)
 		go func() {
-			logger.Warn("admin console exposed on TCP (development only)", "addr", *adminAddr)
+			logger.Info("管理端监听", "addr", cfg.AdminAddr, "auth", cfg.AdminAuthMode)
 			if err := adminHTTP.Serve(aln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				errs <- err
 			}
 		}()
 	}
 
-	logger.Info("fnOS object storage started", "version", version.Version, "data", cfg.DataDir)
+	logger.Info("oneoss started", "version", version.Version, "data", cfg.DataDir)
 	select {
 	case <-ctx.Done():
 		logger.Info("shutting down")

@@ -132,6 +132,18 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// ────────────────────────────────────────────────────────
 
+	// 表单模式下，静态资源（index.html / app.js / app.css）必须允许未认证
+	// 访问——否则浏览器拿到的是 401 JSON，前端根本没机会渲染登录页。
+	// 敏感数据都在 /api/ 下，静态资源本身不含任何凭据。
+	if a.Form != nil && !strings.HasPrefix(p, "/api/") {
+		if p == "/" || p == "" {
+			a.serveFile(w, r, "index.html")
+			return
+		}
+		a.serveFile(w, r, strings.TrimPrefix(p, "/"))
+		return
+	}
+
 	// ── 认证区 ──────────────────────────────────────────────
 	ident, ok := a.Auth.Identify(r)
 	if !ok {

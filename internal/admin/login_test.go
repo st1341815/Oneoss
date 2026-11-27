@@ -204,3 +204,48 @@ func TestLoginLockout(t *testing.T) {
 		t.Fatalf("锁定后应 429，实际 %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// form 模式下静态资源必须允许未认证访问，否则浏览器拿到 401 JSON，
+// 前端根本没机会渲染登录页。敏感数据都在 /api/ 下。
+func TestFormModeServesStaticWithoutAuth(t *testing.T) {
+	a, _ := newFormAdmin(t)
+
+	for _, path := range []string{"/", "/assets/app.js", "/assets/app.css"} {
+		rec := doJSON(t, a, http.MethodGet, path, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s 未认证应 200，实际 %d", path, rec.Code)
+		}
+	}
+
+	// API 仍然必须认证
+	if rec := doJSON(t, a, http.MethodGet, "/api/keys", nil, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("/api/keys 未认证应 401，实际 %d", rec.Code)
+	}
+}
+
+// basic 模式保持原行为：静态资源也要求认证，靠浏览器弹窗。
+func TestBasicModeRequiresAuthForStatic(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := config.Default()
+	cfg.AdminAuthMode = "basic"
+	cfg.AdminAddr = "0.0.0.0:9101"
+	cfg.AdminUser = "admin"
+	cfg.AdminPassword = "0123456789ab"
+	auth, err := NewAuthenticator(AuthConfig{Mode: "basic", User: "admin", Password: "0123456789ab"}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := New(st, cfg, time.Now(), NewActivity(10), auth, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	rec := doJSON(t, a, http.MethodGet, "/", nil, nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("basic 模式静态资源应 401，实际 %d", rec.Code)
+	}
+	if rec.Header().Get("WWW-Authenticate") == "" {
+		t.Fatal("basic 模式应设置 WWW-Authenticate")
+	}
+}

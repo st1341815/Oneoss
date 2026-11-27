@@ -2,6 +2,33 @@
 
 本项目的版本号与提交信息严格对应：每个改动都带版本号，不产生无版本的中间产物。
 
+## v1.0.1 · 安全修复与打磨
+
+### 安全
+
+- **CopyObject 源桶越权**：`authorize()` 只校验 URL 路径里的桶，
+  而 `x-amz-copy-source` 的源桶藏在 header 里。限定桶的密钥可以
+  `COPY 别的桶/对象 → 自己的桶`，然后正常下载——跨桶读取。
+  现在源桶同样要过 `allowsBucket()` 校验。
+- **CopyObject 键解码**：上游用 `QueryUnescape`，会把对象键里的 `+`
+  解成空格，`IMG+001.jpg` 被判成 `NoSuchKey`。改用 `PathUnescape`。
+
+### 修复
+
+- `.bootstrap_secret` 在 ZFS/NFSv4 ACL 的 NAS 上会继承父目录 ACL，
+  权限变成 0705。改为写后显式 `chmod 0600` 并校验，异常时告警。
+- SPA fallback 把资源 404 伪装成 200 + HTML，排错时极具误导性。
+  带扩展名的资源缺失现在返回真 404。
+- bbolt 锁超时只报 `error=timeout`，改为明确提示
+  "数据目录已被另一个实例占用，bbolt 是单写者"。
+
+### 新增
+
+- `OSS_DELETE_MODE=trash`：目录桶删除改为 rename 到
+  `<root>/.trash/<日期>/`，同一文件系统零拷贝。列表遍历跳过
+  隐藏项，`.trash` 不会出现在 S3 里。
+- GitHub Actions：tag 触发 buildx 多架构（amd64 + arm64）推 ghcr.io。
+
 ## v1.0.0 · 首个 oneoss 版本
 
 Fork 自 [Contribuv/fnos-oss](https://github.com/Contribuv/fnos-oss) v1.0.20（2026-11-17）。

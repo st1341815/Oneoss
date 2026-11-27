@@ -263,3 +263,58 @@ func TestSetBucketRootRejectsBoundFolder(t *testing.T) {
 		t.Fatalf("repoint onto a bound folder: err = %v, want ErrRootPathInUse", err)
 	}
 }
+
+func TestRootAllowWhitelist(t *testing.T) {
+	base := t.TempDir()
+	inside := filepath.Join(base, "photos")
+	outside := t.TempDir()
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("白名单内允许", func(t *testing.T) {
+		s := newTestStore(t)
+		s.SetRootAllow([]string{base})
+		if _, err := s.CreateBucketAt("ok-bucket", inside); err != nil {
+			t.Fatalf("白名单内应允许: %v", err)
+		}
+	})
+
+	t.Run("白名单外拒绝", func(t *testing.T) {
+		s := newTestStore(t)
+		s.SetRootAllow([]string{base})
+		if _, err := s.CreateBucketAt("bad-bucket", outside); !errors.Is(err, ErrInvalidRootPath) {
+			t.Fatalf("白名单外应拒绝，实际 %v", err)
+		}
+	})
+
+	t.Run("穿越路径拒绝", func(t *testing.T) {
+		s := newTestStore(t)
+		s.SetRootAllow([]string{base})
+		evil := inside + "/../../../../etc"
+		if _, err := s.CreateBucketAt("bad-trav", evil); !errors.Is(err, ErrInvalidRootPath) {
+			t.Fatalf("穿越路径应拒绝，实际 %v", err)
+		}
+	})
+
+	t.Run("白名单为空时不限制（fpk 旧行为）", func(t *testing.T) {
+		s := newTestStore(t)
+		if _, err := s.CreateBucketAt("free-bucket", inside); err != nil {
+			t.Fatalf("未设白名单时应允许: %v", err)
+		}
+	})
+
+	t.Run("SetBucketRoot 同样受白名单约束", func(t *testing.T) {
+		s := newTestStore(t)
+		s.SetRootAllow([]string{base})
+		if _, err := s.CreateBucketAt("root-bucket", ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.SetBucketRoot("root-bucket", outside); !errors.Is(err, ErrInvalidRootPath) {
+			t.Fatalf("重指向白名单外应拒绝，实际 %v", err)
+		}
+		if _, err := s.SetBucketRoot("root-bucket", inside); err != nil {
+			t.Fatalf("重指向白名单内应允许: %v", err)
+		}
+	})
+}

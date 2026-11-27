@@ -47,6 +47,9 @@ type Store struct {
 	db      *bolt.DB
 	dataDir string
 
+	// rootAllow 是目录桶的白名单。为空表示不限制（仅 fpk 旧版行为）。
+	rootAllow []string
+
 	statsMu  sync.Mutex
 	statsAt  time.Time
 	statsVal Stats
@@ -87,6 +90,12 @@ func Open(dataDir string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) DataDir() string { return s.dataDir }
+
+// SetRootAllow 设置目录白名单。必须在任何 CreateBucketAt / SetBucketRoot
+// 之前调用，否则早期请求不受限制。
+func (s *Store) SetRootAllow(allow []string) {
+	s.rootAllow = append([]string(nil), allow...)
+}
 
 // WriteSnapshot streams a consistent copy of the metadata database. bbolt
 // copies from a read transaction, so a running server can keep writing while
@@ -132,7 +141,7 @@ func (s *Store) CreateBucketAt(name, rootPath string) (Bucket, error) {
 	if !ValidBucketName(name) {
 		return Bucket{}, ErrInvalidBucketName
 	}
-	root, err := normalizeRoot(rootPath)
+	root, err := normalizeRoot(rootPath, s.rootAllow)
 	if err != nil {
 		return Bucket{}, err
 	}
@@ -243,7 +252,7 @@ func (s *Store) SetBucketPolicy(name, policy string) error {
 // files. This is what makes a copied data volume usable after a move to a
 // different NAS, where the same folder usually lives under another path.
 func (s *Store) SetBucketRoot(name, rootPath string) (Bucket, error) {
-	root, err := normalizeRoot(rootPath)
+	root, err := normalizeRoot(rootPath, s.rootAllow)
 	if err != nil {
 		return Bucket{}, err
 	}

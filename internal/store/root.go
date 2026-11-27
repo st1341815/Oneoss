@@ -32,7 +32,9 @@ var errStopWalk = errors.New("stop walk")
 
 // normalizeRoot cleans a user supplied folder. An empty value keeps the bucket
 // on the internal layout.
-func normalizeRoot(p string) (string, error) {
+// normalizeRoot 清洗用户提供的目录。allow 非空时校验路径必须落在白名单内，
+// 防止管理员手输 /etc 之类路径把系统目录绑成存储桶。
+func normalizeRoot(p string, allow []string) (string, error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
 		return "", nil
@@ -48,7 +50,30 @@ func normalizeRoot(p string) (string, error) {
 	if abs == string(filepath.Separator) {
 		return "", fmt.Errorf("%w: 不能直接使用磁盘根目录", ErrInvalidRootPath)
 	}
+	if len(allow) > 0 && !withinAllow(abs, allow) {
+		return "", fmt.Errorf("%w: 目录必须位于 %s 之下", ErrInvalidRootPath, strings.Join(allow, " 或 "))
+	}
 	return abs, nil
+}
+
+// withinAllow 判断 abs 是否等于白名单项或位于其子目录。
+// 两侧都先 Abs+Clean，避免相对路径与 .. 绕过。
+func withinAllow(abs string, allow []string) bool {
+	for _, base := range allow {
+		base = strings.TrimSpace(base)
+		if base == "" {
+			continue
+		}
+		b, err := filepath.Abs(base)
+		if err != nil {
+			continue
+		}
+		b = filepath.Clean(b)
+		if abs == b || strings.HasPrefix(abs, b+string(os.PathSeparator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func samePath(a, b string) bool {

@@ -221,6 +221,17 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// Deployment 返回部署形态，供管理端切换文案。
+//
+// 判定依据：监听 Unix Socket 说明跑在飞牛宿主里（fpk 版），
+// 否则是独立的 Docker/裸机部署。
+func (c Config) Deployment() string {
+	if c.SocketPath != "" {
+		return "fnos"
+	}
+	return "docker"
+}
+
 // EffectiveRootAllow 返回生效的目录白名单：未显式配置时回落到 RootsDir。
 func (c Config) EffectiveRootAllow() []string {
 	if len(c.RootAllow) > 0 {

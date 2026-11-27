@@ -24,7 +24,67 @@
     connectTab: "aws",
     bannerDismissed: sessionStorage.getItem("oneoss-banner") === "1",
     prefixFilter: "",
+    // 由 /api/session 的 deployment 字段决定，见 COPY 表
+    deployment: "docker",
   };
+
+  // 部署形态决定界面文案：Docker 版说「挂载目录 / HTTP Basic」，
+  // fpk 版说「飞牛文件夹 / 统一网关」。同一份代码，两种说法。
+  const COPY = {
+    docker: {
+      brand: "oneoss",
+      adminEntry: "HTTP Basic 认证",
+      adminEntryNote: "浏览器弹窗输入管理端账号密码",
+      adminPathLabel: "管理端路径",
+      adminFlowTitle: "管理员 → 管理端",
+      adminFlowBody: "浏览器<br>↓<br>HTTP Basic 认证<br>↓<br>管理端端口 9101",
+      adminFlowNote: "账号密码在 .env 中配置，认证通过后才可管理。",
+      adminPortValue: "独立 TCP 端口 9101",
+      adminPortNote: "S3 用 9100，管理端用 9101，两者独立监听。",
+      gatewayBadge: "HTTP Basic",
+      portWarning: "TCP 端口不经登录校验，请勿直接暴露到公网",
+      folderLabel: "挂载目录",
+      folderDesc: "容器内 /buckets 下的目录，对象存为真实文件",
+      folderDialogTitle: "把存储桶绑定到挂载目录",
+      folderPickerNote: "目录来自容器内的 OSS_ROOTS，对象会以真实文件写入。",
+      folderHelp: "在 docker-compose.yml 里给 /buckets 挂载宿主目录，容器内的子目录即可作为存储桶的存储位置。",
+      migrateTitle: "迁移到另一台机器",
+      dataPath: "/data",
+      dataPathNote: "宿主机上的 ./data 目录（docker-compose.yml 的 volumes）",
+      themeAuto: "跟随系统",
+      themeAutoToast: "已恢复跟随系统",
+      adminHint: "管理端在 9101 端口，浏览器直接访问并输入账号密码。",
+      adminOnly: "只有通过 Basic 认证的管理员才能进入。",
+      adminOnlyHint: "请输入管理端账号密码。",
+    },
+    fnos: {
+      brand: "fnOS OSS",
+      adminEntry: "飞牛统一网关",
+      adminEntryNote: "由飞牛校验登录态，仅管理员可进入",
+      adminPathLabel: "网关前缀",
+      adminFlowTitle: "管理员 → 飞牛统一网关",
+      adminFlowBody: "飞牛桌面 / 浏览器<br>↓<br>网关前缀<br>↓<br>Unix Socket（app.sock）",
+      adminFlowNote: "由飞牛校验登录态，仅管理员可进入。",
+      adminPortValue: "不占用 TCP 端口（使用飞牛网关）",
+      adminPortNote: "管理端通过 Unix Socket 交给飞牛网关转发。",
+      gatewayBadge: "飞牛统一网关",
+      portWarning: "TCP 端口未经过飞牛网关，请勿直接暴露到公网",
+      folderLabel: "飞牛文件夹",
+      folderDesc: "绑定飞牛文件夹，对象存为真实文件",
+      folderDialogTitle: "把存储桶绑定到飞牛文件夹",
+      folderPickerNote: "通过飞牛文件选择器授权（需要管理员）。",
+      folderHelp: "通过飞牛文件选择器授权（需要管理员）。对象键 a/b.jpg 会保存为文件夹下的 a/b.jpg。",
+      migrateTitle: "迁移到另一台飞牛",
+      dataPath: "/volX/@appdata/oneoss/data",
+      dataPathNote: "应用数据卷，X 是安装所在的存储空间编号",
+      themeAuto: "跟随飞牛桌面",
+      themeAutoToast: "已恢复跟随飞牛桌面",
+      adminHint: "管理端只能从飞牛桌面进入。",
+      adminOnly: "管理端只接受飞牛网关注入的登录态。",
+      adminOnlyHint: "请回到飞牛桌面，点击「轻量对象存储」图标进入。",
+    },
+  };
+  function C() { return COPY[state.deployment] || COPY.docker; }
 
   // ------------------------------------------------------------- utilities
   const apiUrl = (p) => new URL(String(p).replace(/^\/+/, ""), document.baseURI).toString();
@@ -288,7 +348,7 @@
         <div class="side-head">
           <div class="side-brand">
             <span class="side-brand-mark">${icon("ring")}</span>
-            <span class="side-brand-text"><b>轻量对象存储</b><i>fnOS OSS</i></span>
+            <span class="side-brand-text"><b>轻量对象存储</b><i>${esc(C().brand)}</i></span>
           </div>
           <button class="icon-btn side-close" data-act="nav-close" title="收起导航" aria-label="收起导航">${icon("close")}</button>
         </div>
@@ -382,9 +442,9 @@
     const dark = document.documentElement.dataset.theme === "dark";
     const label = dark ? "深色" : "浅色";
     const next = nextThemePreference();
-    const state = pref === "auto" ? `跟随飞牛桌面（当前${label}）`
+    const state = pref === "auto" ? `${C().themeAuto}（当前${label}）`
       : pref === "light" ? "浅色（已固定）" : "深色（已固定）";
-    const action = next === "auto" ? "恢复跟随飞牛桌面" : `切换为${next === "light" ? "浅色" : "深色"}`;
+    const action = next === "auto" ? `恢复${C().themeAuto}` : `切换为${next === "light" ? "浅色" : "深色"}`;
     btn.innerHTML = icon(dark ? "sun" : "moon");
     btn.title = `${state} · 点击${action}`;
     btn.setAttribute("aria-label", btn.title);
@@ -453,7 +513,7 @@
               <div class="kv">
                 <div class="row"><span class="k">${icon("server")}S3 Endpoint</span><span class="v"><code class="mono">${esc(endpoint)}</code><span class="badge ${ov.publicEndpoint ? "ok" : "warn"}">${ov.publicEndpoint ? "反向代理" : "局域网直连"}</span><button class="icon-btn" data-act="copy" data-copy="${esc(endpoint)}" title="复制">${icon("copy")}</button></span></div>
                 <div class="row"><span class="k">${icon("network")}区域 Region</span><span class="v mono">${esc(ov.region)}</span></div>
-                <div class="row"><span class="k">${icon("shield")}管理入口</span><span class="v"><span class="badge ok">飞牛统一网关</span><code class="mono">${esc(ov.gatewayPrefix)}</code></span></div>
+                <div class="row"><span class="k">${icon("shield")}管理入口</span><span class="v"><span class="badge ok">${esc(C().gatewayBadge)}</span><code class="mono">${esc(ov.gatewayPrefix)}</code></span></div>
               </div>
             </div>
           </div>
@@ -494,7 +554,7 @@
     return `<div class="banner warn">
       <div class="b-icon">${icon("shield")}</div>
       <div class="b-body">
-        <b>TCP 端口未经过飞牛网关，请勿直接暴露到公网</b>
+        <b>${esc(C().portWarning)}</b>
         <p>S3 服务监听在 TCP ${esc(state.overview ? state.overview.port : "")} 端口，仅建议在局域网内使用。如需公网访问，请使用 Lucky、frp 或 Nginx 反向代理，并启用 HTTPS 与访问控制；不要在路由器上直接映射该端口。</p>
         <div class="b-actions">
           <a class="btn btn-sm" href="#/network">${icon("shield")}查看公网访问方案</a>
@@ -603,7 +663,7 @@
         <div class="head-actions">
           <button class="btn" data-act="toggle-policy" data-bucket="${esc(enc(name))}" data-policy="${esc(meta.policy)}">${icon("shield")}${meta.policy === "public-read" ? "设为私有" : "设为公共读"}</button>
           <button class="btn" data-act="download-bucket" data-bucket="${esc(enc(name))}" data-prefix="${esc(enc(prefix))}">${icon("archive")}打包下载</button>
-          <button class="btn" data-act="bucket-root" data-bucket="${esc(enc(name))}" data-root="${esc(meta.rootPath || "")}" title="更换绑定的飞牛文件夹">${icon("folder")}存储位置</button>
+          <button class="btn" data-act="bucket-root" data-bucket="${esc(enc(name))}" data-root="${esc(meta.rootPath || "")}" title="更换绑定的${esc(C().folderLabel)}">${icon("folder")}存储位置</button>
           <button class="btn" data-act="refresh">${icon("refresh")}刷新</button>
           <button class="btn btn-primary" data-act="upload" data-bucket="${esc(enc(name))}">${icon("upload")}上传对象</button>
         </div>
@@ -847,12 +907,12 @@ TLS             局域网 http，公网请使用 https 反代`,
     const endpoint = settingsData.settings.publicEndpoint || ov.endpoint;
     page(`
       <div class="page-head">
-        <div><h1>网络与安全</h1><p>对象存储的两种访问路径：客户端 S3 端口与管理端飞牛网关。</p></div>
+        <div><h1>网络与安全</h1><p>对象存储的两种访问路径：客户端 S3 端口与管理端。</p></div>
       </div>
       <div class="banner warn">
         <div class="b-icon">${icon("shield")}</div>
         <div class="b-body"><b>TCP ${esc(ov.port)} 端口只应暴露在可信网络</b>
-        <p>S3 使用 Access Key / Secret Key 签名，但端口本身不包含登录态。公网访问必须经过 HTTPS 反向代理，并建议叠加来源 IP 限制或额外的访问认证。飞牛应用中心不负责该 TCP 端口的公网防护。</p></div>
+        <p>S3 使用 Access Key / Secret Key 签名，但端口本身不包含登录态。公网访问必须经过 HTTPS 反向代理，并建议叠加来源 IP 限制或额外的访问认证。本服务不负责该 TCP 端口的公网防护。</p></div>
       </div>
       <div class="stack" style="margin-top:16px">
         <div class="card">
@@ -865,9 +925,9 @@ TLS             局域网 http，公网请使用 https 反代`,
                 <div class="tiny dim" style="margin-top:8px">仅提供 S3 API，不提供管理页面。</div>
               </div>
               <div class="callout" style="border-radius:10px">
-                <b style="display:block;margin-bottom:8px">管理员 → 飞牛统一网关</b>
-                <div class="mono tiny" style="line-height:1.9">飞牛桌面 / 浏览器<br>↓<br>${esc(ov.gatewayPrefix)}<br>↓<br>Unix Socket（target/app.sock）</div>
-                <div class="tiny dim" style="margin-top:8px">由飞牛校验登录态，仅管理员可进入。</div>
+                <b style="display:block;margin-bottom:8px">${esc(C().adminFlowTitle)}</b>
+                <div class="mono tiny" style="line-height:1.9">${C().adminFlowBody}<br>↓<br>${esc(ov.gatewayPrefix)}</div>
+                <div class="tiny dim" style="margin-top:8px">${esc(C().adminFlowNote)}</div>
               </div>
             </div>
           </div>
@@ -880,7 +940,7 @@ TLS             局域网 http，公网请使用 https 反代`,
                 <div class="step"><div><b>准备域名与 HTTPS 证书</b><p>在 Lucky 中申请或导入证书，使用一个独立子域名，例如 <code class="mono">s3.example.com</code>。</p></div></div>
                 <div class="step"><div><b>新建 Web 服务 / 反向代理规则</b><p>前端地址填写域名并启用 HTTPS；后端地址填写 <code class="mono">http://127.0.0.1:${esc(ov.port)}</code>。</p></div></div>
                 <div class="step"><div><b>保持路径与 Host 头</b><p>开启路径透传，保留客户端原始路径；请求体上限调大以支持大文件上传。</p></div></div>
-                <div class="step"><div><b>只代理 S3 端口</b><p>不要把管理端网关或 NAS 管理页面暴露到公网。管理端请始终从飞牛桌面进入。</p></div></div>
+                <div class="step"><div><b>只代理 S3 端口</b><p>不要把管理端或 NAS 管理页面暴露到公网。${esc(C().adminHint)}</p></div></div>
               </div>
               <div class="callout warn" style="margin-top:14px">不要在路由器上把 ${esc(ov.port)} 端口以 TCP 方式直接映射到公网。HTTP 明文会泄露签名与数据，且没有额外访问控制。</div>
             </div>
@@ -899,20 +959,21 @@ TLS             局域网 http，公网请使用 https 反代`,
           </div>
         </div>
         <div class="card">
-          <div class="card-head"><h2>端口修改</h2><span class="badge outline">应用中心</span></div>
+          <div class="card-head"><h2>端口修改</h2><span class="badge outline">${state.deployment === "docker" ? "环境变量" : "应用中心"}</span></div>
           <div class="card-body">
             <div class="grid2-even">
               <div>
                 <div class="kv">
                   <div class="row"><span class="k">${icon("server")}当前 S3 端口</span><span class="v"><b class="mono" style="font-size:15px">${esc(ov.port)}</b></span></div>
                   <div class="row"><span class="k">${icon("network")}监听地址</span><span class="v mono">0.0.0.0:${esc(ov.port)}</span></div>
-                  <div class="row"><span class="k">${icon("shield")}管理端端口</span><span class="v">不占用 TCP 端口（使用飞牛网关）</span></div>
+                  <div class="row"><span class="k">${icon("shield")}管理端端口</span><span class="v">${esc(C().adminPortValue)}</span></div>
                 </div>
               </div>
               <div>
                 <div class="callout">
-                  <b>安装时可自定义端口</b>：安装向导中填写 S3 TCP 端口。<br>
-                  <b>安装后修改</b>：飞牛应用中心 → 轻量对象存储 → 应用设置 → 修改端口 → 保存。应用会自动重启并监听新端口。
+                  ${state.deployment === "docker"
+                    ? `<b>修改方式</b>：编辑 .env 或 docker-compose.yml 里的 <code class="mono">OSS_PORT</code>，然后 <code class="mono">docker compose up -d</code> 重建容器。`
+                    : `<b>安装时可自定义端口</b>：安装向导中填写 S3 TCP 端口。<br><b>安装后修改</b>：飞牛应用中心 → 轻量对象存储 → 应用设置 → 修改端口 → 保存。应用会自动重启并监听新端口。`}
                 </div>
                 <div class="tiny dim" style="margin-top:8px">修改端口后，请同步更新 S3 客户端、反向代理和防火墙规则。</div>
               </div>
@@ -947,7 +1008,7 @@ TLS             局域网 http，公网请使用 https 反代`,
               <div class="kv">
                 <div class="row"><span class="k">S3 TCP 端口</span><span class="v"><b class="mono">${esc(network.port)}</b><a class="btn btn-sm btn-ghost" href="#/network">修改说明</a></span></div>
                 <div class="row"><span class="k">区域 Region</span><span class="v mono">${esc(network.region)}</span></div>
-                <div class="row"><span class="k">网关前缀</span><span class="v mono">${esc(network.gatewayPrefix)}</span></div>
+                <div class="row"><span class="k">${esc(C().adminPathLabel)}</span><span class="v mono">${esc(network.gatewayPrefix)}</span></div>
               </div>
               <div class="field">
                 <label for="public-endpoint">公网 / 反向代理地址</label>
@@ -1004,11 +1065,11 @@ TLS             局域网 http，公网请使用 https 反代`,
             <div class="field" style="max-width:300px">
               <label for="theme-mode">外观</label>
               <select class="input" id="theme-mode">
-                <option value="auto"${themePreference() === "auto" ? " selected" : ""}>跟随飞牛桌面</option>
+                <option value="auto"${themePreference() === "auto" ? " selected" : ""}>${esc(C().themeAuto)}</option>
                 <option value="light"${themePreference() === "light" ? " selected" : ""}>浅色</option>
                 <option value="dark"${themePreference() === "dark" ? " selected" : ""}>深色</option>
               </select>
-              <div class="help">默认跟随飞牛桌面的深色 / 浅色主题；手动选择后会保持该外观。</div>
+              <div class="help">默认跟随${esc(C().themeAuto)}的深色 / 浅色主题；手动选择后会保持该外观。</div>
             </div>
           </div>
         </div>
@@ -1021,7 +1082,7 @@ TLS             局域网 http，公网请使用 https 反代`,
               <div><div class="tiny dim">管理入口</div><div class="mono">${esc(network.gatewayPrefix || "")}</div></div>
             </div>
             <div class="divider"></div>
-            <div class="muted tiny">管理端通过飞牛统一网关访问，不额外占用 TCP 端口；S3 数据端口仅用于兼容 S3 协议的客户端。卸载应用前请备份应用数据卷。</div>
+            <div class="muted tiny">${state.deployment === "docker" ? "管理端在 9101 端口用 Basic 认证保护；S3 数据端口 9100 仅用于 S3 客户端。" : "管理端通过飞牛统一网关访问，不额外占用 TCP 端口；S3 数据端口仅用于兼容 S3 协议的客户端。"}卸载前请备份数据目录。</div>
           </div>
         </div>
       </div>`);
@@ -1089,14 +1150,14 @@ TLS             局域网 http，公网请使用 https 反代`,
         title: "快速开始",
         body: `
           <h4>快速开始</h4>
-          <p>单机部署的 S3 兼容对象存储：管理端挂在飞牛统一网关内，S3 API 使用独立 TCP 端口 <b>${port}</b>。</p>
+          <p>单机部署的 S3 兼容对象存储：${state.deployment === "docker" ? "管理端在独立 TCP 端口 9101 上用 Basic 认证保护" : "管理端挂在飞牛统一网关内"}，S3 API 使用独立 TCP 端口 <b>${port}</b>。</p>
           <ol class="docs-steps">
             <li><b>确认服务在运行。</b>左侧状态卡显示“运行中”，端口可在“设置 → 网络”中修改。</li>
             <li><b>准备访问密钥。</b>在“访问密钥”页面复制默认密钥，或为每个客户端单独新建。</li>
             <li><b>配置客户端。</b>Endpoint 填 <code class="mono">${esc(endpoint)}</code>，寻址方式必须为 path style，签名使用 AWS Signature V4。</li>
             <li><b>开始使用。</b>新建存储桶后即可上传、浏览和生成分享链接。</li>
           </ol>
-          <p class="docs-note">管理端地址 <code class="mono">/app/oneoss</code> 只能通过飞牛桌面或统一网关进入；S3 端口不提供管理界面。</p>`,
+          <p class="docs-note">${state.deployment === "docker" ? "管理端在 9101 端口，浏览器直接访问并输入账号密码；S3 端口 9100 不提供管理界面。" : "管理端只能通过飞牛桌面或统一网关进入；S3 端口不提供管理界面。"}</p>`,
       },
       {
         id: "clients",
@@ -1160,8 +1221,23 @@ print(s3.list_buckets()["Buckets"])`)}`,
       },
       {
         id: "folder",
-        title: "绑定飞牛文件夹",
-        body: `
+        title: `${C().folderLabel}`,
+        body: state.deployment === "docker" ? `
+          <h4>把存储桶绑定到挂载目录</h4>
+          <p>默认情况下对象保存在内部存储里，按哈希分片，文件名和对象键无关。把“存储位置”改为挂载目录后，对象会按对象键写成真实文件，宿主机、SMB 或其他应用都能直接访问。</p>
+          <ol class="docs-steps">
+            <li>在 docker-compose.yml 里把宿主目录挂到容器的 <code class="mono">/buckets</code>，例如 <code class="mono">./buckets:/buckets</code>。</li>
+            <li>在宿主上建好子目录，例如 <code class="mono">./buckets/photos</code>。</li>
+            <li>管理端新建存储桶，“存储位置”选择“挂载目录”，点击“选择目录”从列表里挑。</li>
+            <li>创建后，对象键 <code class="mono">2024/a.jpg</code> 即对应 <code class="mono">/buckets/photos/2024/a.jpg</code>。</li>
+          </ol>
+          <ul class="docs-list">
+            <li><b>以文件系统为准：</b>宿主侧放进去的文件，S3 立即可见，无需重建索引。</li>
+            <li><b>一个目录只能绑定一个桶：</b>重复绑定会被拒绝，避免两个桶互相覆盖。</li>
+            <li><b>白名单：</b>只能绑定 <code class="mono">OSS_ROOTS</code>（默认 <code class="mono">/buckets</code>）之下的目录，防止误绑系统目录。</li>
+            <li><b>删除桶不会删除目录：</b>目录归用户所有，删除桶只移除记录；目录非空时不允许删除桶。</li>
+            <li><b>删除对象会删真实文件：</b>需要可恢复的话设置 <code class="mono">OSS_DELETE_MODE=trash</code>。</li>
+          </ul>` : `
           <h4>把存储桶绑定到飞牛文件夹</h4>
           <p>默认情况下对象保存在应用数据卷里，按哈希分片，文件名和对象键无关。新建存储桶时把“存储位置”改为“飞牛文件夹”，对象就会按对象键写成真实文件，可以直接在文件管理器、SMB 或其他应用里访问。</p>
           <ol class="docs-steps">
@@ -1210,7 +1286,7 @@ print(s3.list_buckets()["Buckets"])`)}`,
             <li>密钥可限制到指定存储桶，并可设为只读；不选桶表示全部桶，兼容旧密钥。</li>
             <li>Secret Key 等同密码，不要写入前端代码、公开仓库或截图。</li>
             <li>停用密钥会立即拒绝所有使用该密钥的签名请求和分享链接。</li>
-            <li>管理端依赖飞牛网关注入的登录态，仅管理员可进入；S3 TCP 端口不经过飞牛登录校验。</li>
+            <li>${state.deployment === "docker" ? "管理端在 9101 端口用 Basic 认证保护，仅认证通过的管理员可进入；S3 TCP 端口不经过登录校验。" : "管理端依赖飞牛网关注入的登录态，仅管理员可进入；S3 TCP 端口不经过飞牛登录校验。"}</li>
             <li>建议定期轮换密钥，并在“访问密钥”页关注“最近使用”时间。</li>
           </ul>`,
       },
@@ -1258,7 +1334,7 @@ print(s3.list_buckets()["Buckets"])`)}`,
           <h4>私有桶如何在网页中显示</h4>
           <p>桶策略改为 <code class="mono">private</code> 后，裸链接返回 <code class="mono">403 AccessDenied</code>，网页必须使用后端签发的预签名 URL。签名在业务后端本地计算，不会额外访问 NAS。</p>
           <h5>1. 管理端临时验证</h5>
-          <p>存储桶 → 文件 → “分享链接”会生成 1 小时有效的签名 URL。该接口需要飞牛管理员登录态，不能直接暴露给网页访客。</p>
+          <p>存储桶 → 文件 → “分享链接”会生成 1 小时有效的签名 URL。${state.deployment === "docker" ? "该链接本身即凭证，拿到链接的人就能访问，不要公开张贴。" : "该接口需要飞牛管理员登录态，不能直接暴露给网页访客。"}</p>
           <h5>2. 业务后端签发</h5>
           ${code(`// Node.js + @aws-sdk/client-s3 + @aws-sdk/s3-request-presigner
 const s3 = new S3Client({
@@ -1336,6 +1412,20 @@ const url = await getSignedUrl(
           <p>“设置 → 备份与恢复”可以直接下载备份：完整备份是 <code class="mono">.tar.gz</code>，包含一致性快照的 <code class="mono">meta.db</code> 与全部内部存储对象；只下载元数据则得到一个很小的 <code class="mono">.db</code> 文件，足够恢复桶、密钥与设置。备份在服务运行时流式生成，不需要停机。</p>
           <h4>导出单个存储桶</h4>
           <p>“存储桶”列表每行的压缩包图标会把整个桶打包成 zip 下载；进入桶后点“打包下载”只导出当前目录。导出由服务端实时压缩，不占用额外磁盘空间，但不会显示进度条，超大桶请改用 <code class="mono">rclone</code> 或 <code class="mono">aws s3 sync</code>。</p>
+          ${state.deployment === "docker" ? `
+          <h4>迁移到另一台机器</h4>
+          <p>桶、密钥与对象索引都保存在 <code class="mono">meta.db</code> 中，可以随数据目录整体搬走；密钥为明文存储，迁移后无需重新创建。</p>
+          <div class="callout" style="margin:10px 0 14px">
+            <b>数据在哪：</b>容器内是 <code class="mono">/data</code>，对应宿主机 docker-compose.yml 里的 <code class="mono">./data</code>。
+            目录桶的文件在 <code class="mono">/buckets</code> 挂载点里，属于你自己的数据，不在备份范围内。
+          </div>
+          <ol class="docs-steps">
+            <li><b>旧机</b>：<code class="mono">docker compose down</code> 停容器，再备份 <code class="mono">./data</code>；也可以在“设置 → 备份与恢复”下载完整备份。</li>
+            <li><b>新机</b>：把 <code class="mono">./data</code> 拷到相同位置，执行 <code class="mono">sudo chown -R 1000:1000 ./data</code>。</li>
+            <li><b>起容器</b>：<code class="mono">docker compose up -d</code>。若数据目录属主与 PUID 不一致，容器会报权限错误。</li>
+            <li><b>重指向目录桶</b>：meta.db 里记的是旧机器的绝对路径，进管理端把每个桶的“存储位置”改成新机器的实际目录。这里只改指向，不移动文件。</li>
+          </ol>
+          <p class="docs-note">meta.db 有写锁，必须在容器停止状态下覆盖，否则可能无效甚至损坏数据库。</p>` : `
           <h4>迁移到另一台飞牛</h4>
           <p>桶、密钥与对象索引都保存在 <code class="mono">meta.db</code> 中，可以随数据目录整体搬走；密钥为明文存储，迁移后无需重新创建。</p>
           <div class="callout" style="margin:10px 0 14px">
@@ -1357,7 +1447,8 @@ const url = await getSignedUrl(
               <br>属主不对时，表现为桶里是空的、或写入报权限错误。</li>
             <li><b>启动应用</b>，然后进入绑定了飞牛文件夹的桶，点击“存储位置”改成新机器上的实际目录。这里只改指向，不移动文件。</li>
           </ol>
-          <p class="docs-note">应用运行时持有 <code class="mono">meta.db</code> 的写锁，必须在停止状态下覆盖，否则可能无效甚至损坏数据库。卸载应用会停止服务并删除应用文件；对象数据位于应用数据卷，请在卸载前确认是否需要备份。</p>`,
+          <p class="docs-note">应用运行时持有 <code class="mono">meta.db</code> 的写锁，必须在停止状态下覆盖，否则可能无效甚至损坏数据库。卸载应用会停止服务并删除应用文件；对象数据位于应用数据卷，请在卸载前确认是否需要备份。</p>`
+          }`,
       },
       {
         id: "limits",
@@ -1378,7 +1469,7 @@ const url = await getSignedUrl(
             <p><b>301 / PermanentRedirect</b>客户端没有开启 path style，请改为路径风格寻址。</p>
             <p><b>连接超时或被拒绝</b>确认端口 <b>${port}</b> 未被占用、防火墙已放行；修改端口后同步更新客户端、反向代理与安全组。</p>
             <p><b>413 或大文件失败</b>调大反向代理的请求体上限与超时，并检查“设置 → 上传限制”。</p>
-            <p><b>管理端提示从飞牛桌面进入</b>管理端只接受飞牛网关注入的登录态，不能直连 Unix Socket 或通过 S3 端口访问。</p>
+            <p>${state.deployment === "docker" ? "<b>管理端打不开</b>管理端在 9101 端口，确认容器映射了该端口，且浏览器弹窗里输入的账号密码与 .env 一致。" : "<b>管理端提示从飞牛桌面进入</b>管理端只接受飞牛网关注入的登录态，不能直连 Unix Socket 或通过 S3 端口访问。"}</p>
             <p><b>分享链接失效</b>对象已删除或签名密钥已停用，重新生成即可。</p>
           </div>`,
       },
@@ -1432,7 +1523,7 @@ const url = await getSignedUrl(
             <label for="bucket-storage">存储位置</label>
             <select class="input" id="bucket-storage" name="storage">
               <option value="internal">应用数据卷（默认，推荐）</option>
-              <option value="folder">飞牛文件夹（对象存为真实文件）</option>
+              <option value="folder">${esc(C().folderLabel)}（对象存为真实文件）</option>
             </select>
           </div>
           <div class="field" id="bucket-folder-field" hidden>
@@ -1441,7 +1532,7 @@ const url = await getSignedUrl(
               <input class="input mono" id="bucket-root" name="rootPath" placeholder="点击右侧按钮选择并授权目录" readonly>
               <button type="button" class="btn btn-sm" data-act="pick-folder">${icon("folder")}选择目录</button>
             </div>
-            <div class="help">通过飞牛文件选择器授权（需要管理员）。对象键 <code class="mono">a/b.jpg</code> 会保存为 <code class="mono">目录/a/b.jpg</code>，在文件管理器里可以直接访问；已授权的目录不能同时绑定多个存储桶。</div>
+            <div class="help">${esc(C().folderHelp)}</div>
           </div>
         </div>
         <div class="modal-foot"><button type="button" class="btn" data-modal-cancel>取消</button><button class="btn btn-primary" type="submit">创建</button></div>
@@ -1466,7 +1557,7 @@ const url = await getSignedUrl(
               <input class="input mono" id="bucket-root" name="rootPath" value="${esc(current)}" placeholder="留空表示存放于应用数据卷">
               <button type="button" class="btn btn-sm" data-act="pick-folder">${icon("folder")}选择目录</button>
             </div>
-            <div class="help">只改变指向，不移动文件。迁移到另一台飞牛后，把这里改成新机器上的实际目录即可继续读写原有文件；留空则改回应用数据卷内的存储。</div>
+            <div class="help">只改变指向，不移动文件。${esc(C().migrateTitle)}后，把这里改成新机器上的实际目录即可继续读写原有文件；留空则改回内部存储。</div>
           </div>
         </div>
         <div class="modal-foot"><button type="button" class="btn" data-modal-cancel>取消</button><button class="btn btn-primary" type="submit">保存</button></div>
@@ -1714,7 +1805,7 @@ const url = await getSignedUrl(
       updateSidePort();
     } catch (err) {
       if (err.status === 403) {
-        renderGate("需要飞牛管理员权限", err.message, "admin_required");
+        renderGate("需要管理员权限", err.message, "admin_required");
         return;
       }
       page(`<div class="banner warn"><div class="b-icon">${icon("alert")}</div><div class="b-body"><b>加载失败</b><p>${esc(err.message)}</p><div class="b-actions"><button class="btn btn-sm" data-act="reload">重试</button></div></div></div>`);
@@ -1749,7 +1840,7 @@ const url = await getSignedUrl(
           const next = nextThemePreference();
           localStorage.setItem(THEME_KEY, next);
           applyTheme();
-          toast(next === "auto" ? "已恢复跟随飞牛桌面" : next === "dark" ? "已固定为深色外观" : "已固定为浅色外观");
+          toast(next === "auto" ? C().themeAutoToast : next === "dark" ? "已固定为深色外观" : "已固定为浅色外观");
           break;
         }
         case "help": helpModal(); break;
@@ -1982,7 +2073,7 @@ const url = await getSignedUrl(
       // 正常不会走到这里；gateway 模式下缺 X-Trim-* 头才会。
       if (!session.authed) {
         const hint = session.via === "gateway" || !session.via
-          ? "管理端仅允许通过飞牛统一网关访问。请回到飞牛 fnOS 桌面，点击“轻量对象存储”图标进入。"
+          ? C().adminOnly + " " + C().adminOnlyHint
           : "请输入管理端账号密码后重试。";
         renderGate("需要认证", hint, "unauthorized");
         return;

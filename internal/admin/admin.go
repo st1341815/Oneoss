@@ -160,10 +160,11 @@ func (a *Admin) handleSession(w http.ResponseWriter, r *http.Request) {
 			"name": ident.Name,
 			"uid":  ident.UID,
 		},
-		"isAdmin": ident.Admin,
-		"authed":  ok,
-		"via":     ident.Via,
-		"version": version.Version,
+		"isAdmin":    ident.Admin,
+		"authed":     ok,
+		"via":        ident.Via,
+		"version":    version.Version,
+		"deployment": a.Cfg.Deployment(),
 	})
 }
 
@@ -398,6 +399,7 @@ func (a *Admin) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"port":           a.Cfg.Port,
 		"dataDir":        a.Cfg.DataDir,
 		"gatewayPrefix":  a.Cfg.GatewayPrefix,
+		"deployment":     a.Cfg.Deployment(),
 		"endpoint":       a.endpoint(r),
 		"publicEndpoint": settings.PublicEndpoint,
 		"lanAddresses":   lanIPv4s(),

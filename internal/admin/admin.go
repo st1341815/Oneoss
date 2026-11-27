@@ -3,6 +3,7 @@ package admin
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"crypto/md5"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -204,6 +206,11 @@ func (a *Admin) serveFile(w http.ResponseWriter, r *http.Request, name string) {
 		http.Error(w, "read error", http.StatusInternalServerError)
 		return
 	}
+	// 仅在非根前缀时注入 base href（fpk 版挂在 /app/oneoss/）。
+	// Docker 版 prefix 是 "/"，这里直接跳过，零运行时替换。
+	if strings.HasSuffix(name, ".html") && a.Cfg.GatewayPrefix != "/" {
+		data = a.injectBaseHref(data)
+	}
 	switch filepath.Ext(name) {
 	case ".css":
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
@@ -230,6 +237,29 @@ func (a *Admin) serveFile(w http.ResponseWriter, r *http.Request, name string) {
 	_, _ = w.Write(data)
 }
 
+// baseHrefRe 匹配 <base> 标签，容忍属性顺序、空格与引号差异。
+// 上游把 href 硬编码在 index.html 里，直接用 bytes.Replace 会在
+// 上游改写法时静默失效（表现为"页面全 404"，最难排查）。
+var baseHrefRe = regexp.MustCompile(`(?i)<base\s+[^>]*href\s*=\s*["'][^"']*["'][^>]*>`)
+
+// injectBaseHref 把 index.html 的 base href 改写成当前网关前缀。
+// 匹配不到时不静默：留一条 WARN，方便排查"资源全 404"。
+func (a *Admin) injectBaseHref(data []byte) []byte {
+	prefix := a.Cfg.GatewayPrefix
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	replaced := baseHrefRe.ReplaceAll(data, []byte(`<base href="`+prefix+`">`))
+	if bytes.Equal(replaced, data) {
+		if a.Logger != nil {
+			a.Logger.Warn("index.html 中未找到 <base> 标签，前端资源可能 404",
+				"prefix", prefix)
+		}
+		return data
+	}
+	return replaced
+}
+
 // serveAPI 只处理已认证的请求——认证与白名单在 ServeHTTP 里完成，
 // 所以这里不再重复校验。
 func (a *Admin) serveAPI(w http.ResponseWriter, r *http.Request, p string) {
@@ -239,6 +269,8 @@ func (a *Admin) serveAPI(w http.ResponseWriter, r *http.Request, p string) {
 	case p == "/api/activity" && r.Method == http.MethodGet:
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		writeJSON(w, http.StatusOK, map[string]any{"items": a.Activity.List(limit)})
+	case p == "/api/roots" && r.Method == http.MethodGet:
+		a.handleRoots(w, r)
 	case p == "/api/buckets":
 		switch r.Method {
 		case http.MethodGet:
@@ -432,6 +464,51 @@ func (a *Admin) handleCreateBucket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"bucket": b})
+}
+
+// handleRoots 列出 OSS_ROOTS 下的一级目录，供前端渲染成可选挂载点。
+// 与 handleSharedFolders（飞牛开放 API）的区别：这里读的是容器内挂载，
+// 不依赖任何宿主 API，Docker 版靠它。
+func (a *Admin) handleRoots(w http.ResponseWriter, r *http.Request) {
+	base := a.Cfg.RootsDir
+	if base == "" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"available": false, "base": "", "paths": []any{},
+			"error": "未配置 OSS_ROOTS",
+		})
+		return
+	}
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"available": false, "base": base, "paths": []any{},
+			"error": "无法读取 " + base + "：" + err.Error(),
+		})
+		return
+	}
+	used := map[string]string{}
+	if buckets, err := a.Store.ListBuckets(); err == nil {
+		for _, b := range buckets {
+			if b.RootPath != "" {
+				used[filepath.Clean(b.RootPath)] = b.Name
+			}
+		}
+	}
+	out := make([]map[string]any, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		p := filepath.Join(base, e.Name())
+		out = append(out, map[string]any{
+			"path":    p,
+			"name":    e.Name(),
+			"boundTo": used[filepath.Clean(p)],
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"available": true, "base": base, "paths": out,
+	})
 }
 
 // handleSharedFolders reports which folders the host has authorised for the app.

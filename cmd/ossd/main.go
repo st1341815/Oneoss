@@ -63,6 +63,9 @@ func main() {
 	}
 	defer st.Close()
 
+	// 目录白名单必须在任何建桶请求之前生效。
+	st.SetRootAllow(cfg.EffectiveRootAllow())
+
 	if err := bootstrapKey(st, cfg, logger); err != nil {
 		logger.Error("引导访问密钥失败", "error", err)
 		os.Exit(1)

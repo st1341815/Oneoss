@@ -56,12 +56,24 @@ func main() {
 		}
 	}
 
+	// 数据目录必须是本地文件系统：bbolt 的 flock 在 NFS/SMB 上不可靠，
+	// 并发写会静默损坏 meta.db。这一步在 Open 之前，避免先建库再报错。
+	if err := store.CheckDataDir(cfg.DataDir, cfg.AllowNetworkFS); err != nil {
+		logger.Error("数据目录不可用", "error", err)
+		os.Exit(1)
+	}
+
 	st, err := store.Open(cfg.DataDir)
 	if err != nil {
 		logger.Error("open data store", "error", err, "dataDir", cfg.DataDir)
 		os.Exit(1)
 	}
 	defer st.Close()
+
+	// 目录桶挂网络盘是合理用法，只提示不阻断。
+	if cfg.RootsDir != "" {
+		store.WarnRoots(cfg.RootsDir, logger)
+	}
 
 	// 目录白名单必须在任何建桶请求之前生效。
 	st.SetRootAllow(cfg.EffectiveRootAllow())

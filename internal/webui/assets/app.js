@@ -327,6 +327,14 @@
     const user = s.user || {};
     const name = user.name || "管理员";
     const initial = (name[0] || "A").toUpperCase();
+    // 身份来源文案：basic / session（表单登录）都是管理员本人，
+    // bearer 是脚本用 Token，gateway 是飞牛网关注入。漏一个分支就会
+    // 在已登录状态下错显示"未认证"。
+    const viaLabel =
+      s.via === "basic" || s.via === "session" ? "管理员"
+      : s.via === "bearer" ? "Token 访问"
+      : s.via === "gateway" ? "飞牛管理员"
+      : "未认证";
     const nav = [
       ["overview", "概览", "overview"],
       ["buckets", "存储桶", "bucket"],
@@ -377,7 +385,7 @@
             <button class="icon-btn" data-act="help" title="开发文档">${icon("book")}</button>
             <div class="user-chip">
               <div class="avatar">${esc(initial)}</div>
-              <div class="user-meta"><b>${esc(name)}</b><span>${s.via === "basic" ? "管理员" : s.via === "bearer" ? "Token 访问" : s.via === "gateway" ? "飞牛管理员" : "未认证"}</span></div>
+              <div class="user-meta"><b>${esc(name)}</b><span>${viaLabel}</span></div>
             </div>
           </div>
         </header>

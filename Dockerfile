@@ -13,7 +13,7 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . .
-ARG VERSION=1.1.1
+ARG VERSION=1.1.2
 # -X 的包路径必须与 go.mod 的 module 名一致（oneoss），
 # 否则 Go 不报错但静默不注入，--version 会输出源码里的默认值。
 RUN --mount=type=cache,target=/go/pkg/mod \

@@ -134,6 +134,10 @@ docker compose down -v                # ⚠️ 连数据卷一起删，慎用
 
 # 升级
 docker compose pull && docker compose up -d
+
+# 清理历史镜像（保留当前版本，先 --dry-run 看计划）
+./scripts/prune-images.sh --dry-run
+./scripts/prune-images.sh
 ```
 
 ### 8. compose 里改了什么

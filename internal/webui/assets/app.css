@@ -476,6 +476,8 @@ body.nav-lock { overflow: hidden; }
 
 /* ---------------------------------------------------------------- error page */
 .gate {
+  /* #app 是 flex 容器：不加 flex:1 时 .gate 只占内容宽度，会贴在左边 */
+  flex: 1;
   min-height: 100vh; display: grid; place-items: center; padding: 24px;
   background: radial-gradient(1200px 500px at 50% -10%, var(--primary-soft), transparent), var(--bg);
 }

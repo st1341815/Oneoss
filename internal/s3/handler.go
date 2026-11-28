@@ -36,10 +36,23 @@ type AccessLog struct {
 }
 
 type Server struct {
-	Store     *store.Store
-	Region    string
+	Store *store.Store
+	Region string
+	// RegionFn 非空时优先于 Region。后台改 region 需要免重启生效，
+	// 而签名与 GetBucketLocation 都读同一个值，所以统一走这里。
+	RegionFn  func() string
 	Logger    *slog.Logger
 	OnRequest func(AccessLog)
+}
+
+// region 返回当前生效的 region：回调优先，其次静态字段。
+func (s *Server) region() string {
+	if s.RegionFn != nil {
+		if v := s.RegionFn(); v != "" {
+			return v
+		}
+	}
+	return s.Region
 }
 
 type responseRecorder struct {
@@ -350,7 +363,7 @@ func (s *Server) handleDeleteBucket(w http.ResponseWriter, r *http.Request, buck
 }
 
 func (s *Server) handleGetLocation(w http.ResponseWriter, r *http.Request) error {
-	value := s.Region
+	value := s.region()
 	if value == "us-east-1" {
 		value = ""
 	}

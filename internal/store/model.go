@@ -75,6 +75,14 @@ type Settings struct {
 	CORSOrigins    []string `json:"corsOrigins"`
 	MaxUploadSize  int64    `json:"maxUploadSize"`
 	PublicEndpoint string   `json:"publicEndpoint"`
+
+	// 运行时参数，非空表示覆盖环境变量（优先级 DB > env > 默认）。
+	//
+	// 留空即"未覆盖"，回落 OSS_REGION / OSS_LOG_LEVEL / OSS_DELETE_MODE。
+	// 这样用户删掉后台填的值就能重新交给 env 管，不需要在两处都维护。
+	Region     string `json:"region,omitempty"`
+	LogLevel   string `json:"logLevel,omitempty"`
+	DeleteMode string `json:"deleteMode,omitempty"`
 }
 
 func DefaultSettings() Settings {

@@ -85,6 +85,13 @@ type Admin struct {
 	Form     *formAuth // form 模式时非 nil，登录/登出/改密码用
 	Logger   *slog.Logger
 	assets   fs.FS
+
+	// LevelVar 让后台改日志级别免重启生效。为 nil 时（部分测试直接构造
+	// Admin）只落库不应用，不影响正确性。
+	LevelVar *slog.LevelVar
+	// SetRegion 把新 region 推给 S3 层（签名与 GetBucketLocation 都读它）。
+	// 为 nil 时同样只落库。
+	SetRegion func(string)
 }
 
 func New(st *store.Store, cfg config.Config, started time.Time, act *Activity,
@@ -522,7 +529,7 @@ func (a *Admin) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"version":        version.Version,
 		"startedAt":      a.Started,
 		"uptimeSeconds":  int64(time.Since(a.Started).Seconds()),
-		"region":         a.Cfg.Region,
+		"region":         a.effectiveRegion(),
 		"port":           a.Cfg.Port,
 		"dataDir":        a.Cfg.DataDir,
 		"gatewayPrefix":  a.Cfg.GatewayPrefix,
@@ -1165,10 +1172,12 @@ func (a *Admin) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"settings": settings,
 		"network": map[string]any{
-			"port": a.Cfg.Port, "region": a.Cfg.Region,
+			"port": a.Cfg.Port, "region": pick(settings.Region, a.Cfg.Region),
 			"gatewayPrefix": a.Cfg.GatewayPrefix, "endpoint": a.endpoint(r),
 			"lanAddresses": lanIPv4s(), "dataDir": a.Cfg.DataDir,
 		},
+		"runtime": a.runtimeInfo(settings),
+		"startup": a.startupInfo(),
 	})
 }
 
@@ -1177,6 +1186,9 @@ func (a *Admin) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 		CORSOrigins    *[]string `json:"corsOrigins"`
 		MaxUploadSize  *int64    `json:"maxUploadSize"`
 		PublicEndpoint *string   `json:"publicEndpoint"`
+		Region         *string   `json:"region"`
+		LogLevel       *string   `json:"logLevel"`
+		DeleteMode     *string   `json:"deleteMode"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -1205,11 +1217,132 @@ func (a *Admin) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 	if body.PublicEndpoint != nil {
 		settings.PublicEndpoint = strings.TrimRight(strings.TrimSpace(*body.PublicEndpoint), "/")
 	}
+	if body.Region != nil {
+		v, err := normalizeRegion(*body.Region)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"error": err.Error(), "code": "invalid_region",
+			})
+			return
+		}
+		settings.Region = v
+	}
+	if body.LogLevel != nil {
+		v := strings.ToLower(strings.TrimSpace(*body.LogLevel))
+		switch v {
+		case "", "debug", "info", "warn", "error":
+			settings.LogLevel = v
+		default:
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"error": "日志级别只能是 debug / info / warn / error", "code": "invalid_log_level",
+			})
+			return
+		}
+	}
+	if body.DeleteMode != nil {
+		v := strings.ToLower(strings.TrimSpace(*body.DeleteMode))
+		switch v {
+		case "", "delete", "trash":
+			settings.DeleteMode = v
+		default:
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"error": "删除模式只能是 delete（直接删）或 trash（移入 .trash）",
+				"code":  "invalid_delete_mode",
+			})
+			return
+		}
+	}
 	if err := a.Store.SaveSettings(settings); err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"settings": settings})
+	a.applyRuntimeSettings(settings)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"settings": settings,
+		"runtime":  a.runtimeInfo(settings),
+		"startup":  a.startupInfo(),
+	})
+}
+
+// ---------------------------------------------------------------- 运行时参数
+
+// pick 返回后台设置值（非空即覆盖），否则回落到环境变量 / 配置文件。
+func pick(override, fallback string) string {
+	if override != "" {
+		return override
+	}
+	return fallback
+}
+
+func sourceOf(override string) string {
+	if override != "" {
+		return "settings"
+	}
+	return "env"
+}
+
+// normalizeRegion 校验 region。空串表示"清除覆盖"，回落到 env。
+func normalizeRegion(v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", nil
+	}
+	if len(v) > 64 {
+		return "", errors.New("Region 最多 64 个字符")
+	}
+	for _, r := range v {
+		ok := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-'
+		if !ok {
+			return "", errors.New("Region 只能包含小写字母、数字和连字符")
+		}
+	}
+	return v, nil
+}
+
+// effectiveRegion 返回当前生效的 region：后台设置优先，其次 env / 配置文件。
+// 签名、预签名与页面展示都必须读这一个来源，否则改了后台值会出现
+// "页面显示新 region、签名仍用旧 region" 的错位。
+func (a *Admin) effectiveRegion() string {
+	s, err := a.Store.Settings()
+	if err != nil {
+		return a.Cfg.Region
+	}
+	return pick(s.Region, a.Cfg.Region)
+}
+
+// runtimeInfo 描述可热改参数的生效值与来源，供设置页渲染。
+// 每个键都是 {value, source} 同一种形状，前端不必为不同字段写不同解析。
+func (a *Admin) runtimeInfo(s store.Settings) map[string]any {
+	return map[string]any{
+		"region":     map[string]any{"value": pick(s.Region, a.Cfg.Region), "source": sourceOf(s.Region)},
+		"logLevel":   map[string]any{"value": pick(s.LogLevel, a.Cfg.LogLevel), "source": sourceOf(s.LogLevel)},
+		"deleteMode": map[string]any{"value": pick(s.DeleteMode, a.Cfg.DeleteMode), "source": sourceOf(s.DeleteMode)},
+	}
+}
+
+// startupInfo 是进程启动时绑定的参数，只读。
+//
+// 端口不放进 runtime：容器内进程无法改宿主机端口映射，后台填了也只会
+// 让管理端失联，所以只展示、不提供编辑入口。
+func (a *Admin) startupInfo() map[string]any {
+	return map[string]any{
+		"port":          a.Cfg.Port,
+		"adminAddr":     a.Cfg.AdminAddr,
+		"adminAuthMode": a.Cfg.AdminAuthMode,
+		"dataDir":       a.Cfg.DataDir,
+		"rootsDir":      a.Cfg.RootsDir,
+	}
+}
+
+// applyRuntimeSettings 把落库后的参数推给各组件，做到免重启生效。
+func (a *Admin) applyRuntimeSettings(s store.Settings) {
+	if a.SetRegion != nil {
+		a.SetRegion(pick(s.Region, a.Cfg.Region))
+	}
+	if a.LevelVar != nil {
+		a.LevelVar.Set(config.SlogLevel(pick(s.LogLevel, a.Cfg.LogLevel)))
+	}
+	a.Store.SetDeleteMode(pick(s.DeleteMode, a.Cfg.DeleteMode))
 }
 
 func (a *Admin) handlePresign(w http.ResponseWriter, r *http.Request) {
@@ -1282,7 +1415,7 @@ func (a *Admin) presign(w http.ResponseWriter, r *http.Request, bucket, key, met
 	if base == "" {
 		base = a.endpoint(r)
 	}
-	link, err := s3.Presign(method, base, bucket, key, a.Cfg.Region, chosen.AccessKey, chosen.SecretKey, time.Duration(expires)*time.Second)
+	link, err := s3.Presign(method, base, bucket, key, a.effectiveRegion(), chosen.AccessKey, chosen.SecretKey, time.Duration(expires)*time.Second)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "生成分享链接失败：" + err.Error()})
 		return

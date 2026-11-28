@@ -145,11 +145,15 @@ data/
 | POST | `/api/keys` | 新建密钥 `{ "label": "...", "buckets": ["photos"], "readOnly": false }` |
 | PATCH | `/api/keys/{access}` | 启用 / 停用；调整范围 `{ "enabled": true, "buckets": [...], "readOnly": false }` |
 | DELETE | `/api/keys/{access}` | 删除密钥 |
-| GET | `/api/settings` | 读取设置 |
-| PATCH | `/api/settings` | 修改 CORS、上限制、公网地址 |
+| GET | `/api/settings` | 读取设置：`settings`（落库值）、`runtime`（生效值 + 来源）、`startup`（只读启动参数） |
+| PATCH | `/api/settings` | 修改 CORS、上传限制、公网地址、region、日志级别、删除模式 |
 | POST | `/api/presign` | 通用预签名（GET / PUT） |
 
-S3 端口没有管理接口，只有 S3 协议。
+`runtime` 的每个键都是 `{"value": "...", "source": "settings|env"}`；
+`source` 为 `env` 表示后台没有覆盖值。PATCH 时传空串即"清除覆盖、回落到环境变量"，
+省略字段则是"不修改"。
+
+S3 端口没有管理接口，只有 S3 协议。端口是启动参数，容器内进程改不了宿主机映射。
 
 ## 7. S3 支持范围
 

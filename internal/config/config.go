@@ -5,11 +5,27 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
+
+// SlogLevel 把日志级别字符串转成 slog.Level。未知值一律回落到 info：
+// 后台改错级别不该让服务静默变成"什么都看不到"或"刷屏"。
+func SlogLevel(v string) slog.Level {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "debug":
+		return slog.LevelDebug
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
+}
 
 func bytesTrimBOM(b []byte) []byte {
 	// 上游写成 b[0] == 0xEF && b[0] == 0xBB && b[0] == 0xBF，恒为 false，

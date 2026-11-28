@@ -349,7 +349,7 @@ curl -u admin:密码 'http://127.0.0.1:9101/api/backup?scope=full' -o backup.tar
 ```bash
 # 需要 Go 1.25+
 CGO_ENABLED=0 go build -trimpath \
-  -ldflags "-s -w -X oneoss/internal/version.Version=1.1.2" \
+  -ldflags "-s -w -X oneoss/internal/version.Version=1.2.0" \
   -o oneoss ./cmd/ossd
 
 ./oneoss --version

@@ -1004,10 +1004,18 @@ TLS             局域网 http，公网请使用 https 反代`,
     const data = await api("/api/settings");
     state.settings = data.settings;
     const network = data.network || {};
+    const runtime = data.runtime || {};
+    const startup = data.startup || {};
     const endpoint = state.settings.publicEndpoint || network.endpoint || "";
+    // 运行时参数：后台有值就用后台的，否则显示 env 回落值。
+    const regionValue = (runtime.region || {}).value || network.region || "";
+    const logLevelValue = (runtime.logLevel || {}).value || "info";
+    const deleteModeValue = (runtime.deleteMode || {}).value || "delete";
+    const fromSettings = (k) => ((runtime[k] || {}).source === "settings" ? "后台设置" : "环境变量");
+    const opt = (v, label, cur) => `<option value="${v}"${v === cur ? " selected" : ""}>${label}</option>`;
     page(`
       <div class="page-head">
-        <div><h1>设置</h1><p>管理分享链接域名、跨域策略与上传限制。</p></div>
+        <div><h1>设置</h1><p>管理分享链接域名、跨域策略、上传限制与运行参数。</p></div>
         <div class="head-actions"><button class="btn btn-primary" data-act="save-settings">${icon("check")}保存设置</button></div>
       </div>
       <div class="stack">
@@ -1017,7 +1025,6 @@ TLS             局域网 http，公网请使用 https 反代`,
             <div class="grid2-even">
               <div class="kv">
                 <div class="row"><span class="k">S3 TCP 端口</span><span class="v"><b class="mono">${esc(network.port)}</b><a class="btn btn-sm btn-ghost" href="#/network">修改说明</a></span></div>
-                <div class="row"><span class="k">区域 Region</span><span class="v mono">${esc(network.region)}</span></div>
                 <div class="row"><span class="k">${esc(C().adminPathLabel)}</span><span class="v mono">${esc(network.gatewayPrefix)}</span></div>
               </div>
               <div class="field">
@@ -1027,6 +1034,50 @@ TLS             局域网 http，公网请使用 https 反代`,
                 ${state.settings.publicEndpoint ? "" : `<div class="tiny dim" style="margin-top:6px">当前展示地址：<code class="mono">${esc(network.endpoint || "")}</code></div>`}
               </div>
             </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>服务参数</h2><span class="badge">保存后立即生效</span></div>
+          <div class="card-body">
+            <div class="grid2-even">
+              <div class="field">
+                <label for="region">区域 Region</label>
+                <input class="input" id="region" placeholder="us-east-1" value="${esc(regionValue)}">
+                <div class="help">S3 签名与 GetBucketLocation 都读这个值，当前来源：${fromSettings("region")}。留空则跟随环境变量 <code class="mono">OSS_REGION</code>。改完后已按旧 region 配置的客户端要同步更新，否则报 <code class="mono">SignatureDoesNotMatch</code>。</div>
+              </div>
+              <div class="field">
+                <label for="log-level">日志级别</label>
+                <select class="select" id="log-level">
+                  ${opt("debug", "debug（排错用，输出多）", logLevelValue)}
+                  ${opt("info", "info（默认）", logLevelValue)}
+                  ${opt("warn", "warn（只看警告）", logLevelValue)}
+                  ${opt("error", "error（只看错误）", logLevelValue)}
+                </select>
+                <div class="help">立即生效，不用重启。当前来源：${fromSettings("logLevel")}。</div>
+              </div>
+              <div class="field">
+                <label for="delete-mode">目录桶删除行为</label>
+                <select class="select" id="delete-mode">
+                  ${opt("", "跟随环境变量", deleteModeValue)}
+                  ${opt("delete", "直接删除（不可恢复）", deleteModeValue)}
+                  ${opt("trash", "移入 .trash（可恢复）", deleteModeValue)}
+                </select>
+                <div class="help">立即生效。trash 模式把删掉的文件移到桶根下的 <code class="mono">.trash/&lt;日期&gt;/</code>，同盘 rename，不额外耗 IO。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>启动参数</h2><span class="badge">只读</span></div>
+          <div class="card-body">
+            <div class="kv">
+              <div class="row"><span class="k">S3 监听端口</span><span class="v mono">${esc(startup.port || network.port || "—")}</span></div>
+              <div class="row"><span class="k">管理端监听</span><span class="v mono">${esc(startup.adminAddr || "Unix Socket（飞牛网关）")}</span></div>
+              <div class="row"><span class="k">认证模式</span><span class="v mono">${esc(startup.adminAuthMode || "—")}</span></div>
+              <div class="row"><span class="k">数据目录</span><span class="v mono">${esc(startup.dataDir || network.dataDir || "—")}</span></div>
+              <div class="row"><span class="k">桶根目录</span><span class="v mono">${esc(startup.rootsDir || "—")}</span></div>
+            </div>
+            <div class="help" style="margin-top:10px">这些参数在进程启动时绑定，改完必须重启。Docker 版改 <code class="mono">docker-compose.yml</code> 的 <code class="mono">ports</code> 后 <code class="mono">docker compose up -d</code>；飞牛 fpk 版在「应用设置」里改端口。容器内的进程无法修改宿主机的端口映射，所以这里不提供端口编辑——填错会让管理端直接失联。</div>
           </div>
         </div>
         ${(state.session && state.session.authMode === "form") ? `
@@ -2095,16 +2146,22 @@ const url = await getSignedUrl(
     const endpoint = document.getElementById("public-endpoint");
     const cors = document.getElementById("cors-origins");
     const max = document.getElementById("max-upload");
+    const region = document.getElementById("region");
+    const logLevel = document.getElementById("log-level");
+    const deleteMode = document.getElementById("delete-mode");
     if (!endpoint || !cors || !max) return;
     const origins = cors.value.split(/\n+/).map((s) => s.trim()).filter(Boolean);
-    await api("/api/settings", {
-      method: "PATCH",
-      body: {
-        publicEndpoint: endpoint.value.trim(),
-        corsOrigins: origins,
-        maxUploadSize: Math.max(0, Number(max.value) || 0) * 1024 * 1024,
-      },
-    });
+    const body = {
+      publicEndpoint: endpoint.value.trim(),
+      corsOrigins: origins,
+      maxUploadSize: Math.max(0, Number(max.value) || 0) * 1024 * 1024,
+    };
+    // 运行时参数只在元素存在时提交：漏传字段等于"不改"，
+    // 传空串则是"清除后台覆盖、回落到 env"，语义不同不能混。
+    if (region) body.region = region.value.trim();
+    if (logLevel) body.logLevel = logLevel.value;
+    if (deleteMode) body.deleteMode = deleteMode.value;
+    await api("/api/settings", { method: "PATCH", body });
     toast("设置已保存", "ok");
     state.settings = null;
     await route();

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -42,7 +43,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "invalid config: %v\n", err)
 		os.Exit(1)
 	}
-	logger := newLogger(cfg.LogLevel)
+	// 级别用 LevelVar 而不是固定值：后台改日志级别要免重启生效，
+	// 而 slog 的 LevelVar 本来就是并发安全的。
+	levelVar := new(slog.LevelVar)
+	levelVar.Set(config.SlogLevel(cfg.LogLevel))
+	logger := newLogger(levelVar)
 	slog.SetDefault(logger)
 
 	// OSS_DEV 会跳过所有认证（loopback 视为管理员）。容器里没有任何
@@ -83,7 +88,26 @@ func main() {
 
 	// 目录白名单必须在任何建桶请求之前生效。
 	st.SetRootAllow(cfg.EffectiveRootAllow())
-	st.SetDeleteMode(cfg.DeleteMode)
+
+	// 运行时参数：后台设置优先，env 兜底（DB > env > 默认）。
+	// 读失败不阻断启动——设置损坏时用 env 值照常服务，比拒绝启动好。
+	runtimeSettings, err := st.Settings()
+	if err != nil {
+		logger.Warn("读取后台设置失败，本次全部使用环境变量", "error", err)
+		runtimeSettings = store.DefaultSettings()
+	}
+	deleteMode := runtimeSettings.DeleteMode
+	if deleteMode == "" {
+		deleteMode = cfg.DeleteMode
+	}
+	st.SetDeleteMode(deleteMode)
+	if runtimeSettings.LogLevel != "" {
+		levelVar.Set(config.SlogLevel(runtimeSettings.LogLevel))
+	}
+	region := runtimeSettings.Region
+	if region == "" {
+		region = cfg.Region
+	}
 
 	if err := bootstrapKey(st, cfg, logger); err != nil {
 		logger.Error("引导访问密钥失败", "error", err)
@@ -92,8 +116,16 @@ func main() {
 
 	started := time.Now()
 	activity := admin.NewActivity(500)
+	// region 支持后台改：签名、GetBucketLocation 与预签名都读同一个
+	// atomic 值，改完立即生效，不需要重启进程。
+	regionVal := new(atomic.Value)
+	regionVal.Store(region)
 	s3Server := &s3.Server{
-		Store: st, Region: cfg.Region, Logger: logger,
+		Store: st, Region: region, Logger: logger,
+		RegionFn: func() string {
+			v, _ := regionVal.Load().(string)
+			return v
+		},
 		OnRequest: activity.Add,
 	}
 	// 认证在启动阶段构造：配置非法（空密码、短 token、未知模式）
@@ -131,6 +163,9 @@ func main() {
 		os.Exit(1)
 	}
 	adminServer := admin.New(st, cfg, started, activity, auth, logger)
+	// 后台改这两个参数时立刻推给对应组件，无需重启。
+	adminServer.LevelVar = levelVar
+	adminServer.SetRegion = func(v string) { regionVal.Store(v) }
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -216,18 +251,8 @@ func main() {
 	}
 }
 
-func newLogger(level string) *slog.Logger {
-	var lv slog.Level
-	switch strings.ToLower(level) {
-	case "debug":
-		lv = slog.LevelDebug
-	case "warn":
-		lv = slog.LevelWarn
-	case "error":
-		lv = slog.LevelError
-	default:
-		lv = slog.LevelInfo
-	}
+// newLogger 接受 LevelVar 而不是级别字符串：级别需要在运行期可改。
+func newLogger(lv *slog.LevelVar) *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lv}))
 }
 

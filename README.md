@@ -6,8 +6,8 @@
 
 [![Platform](https://img.shields.io/badge/platform-amd64%20%7C%20arm64-4d8dff)](#安装)
 [![Go](https://img.shields.io/badge/go-1.25%2B-00add8?logo=go&logoColor=white)](#从源码构建)
-[![Docker](https://img.shields.io/badge/docker-compose-2496ed?logo=docker&logoColor=white)](#快速开始)
-[![Image](https://img.shields.io/badge/image-16%20MB-2496ed)](#快速开始)
+[![Docker](https://img.shields.io/badge/docker-compose-2496ed?logo=docker&logoColor=white)](#快速开始docker-compose)
+[![Image](https://img.shields.io/badge/image-16%20MB-2496ed)](#快速开始docker-compose)
 
 ---
 
@@ -29,29 +29,127 @@ S3 的 photos/2024/IMG_0001.jpg
 
 ---
 
-## 快速开始
+## 快速开始（Docker Compose）
+
+### 前置要求
 
 ```bash
-# 1. 准备
-git clone https://github.com/<you>/oneoss.git
-cd oneoss
-cp .env.example .env
-vi .env                      # 至少改 OSS_ADMIN_PASSWORD（≥12 位）
-
-# 2. 起服务
-docker compose up -d
-
-# 3. 打开管理端
-#    默认只绑 127.0.0.1:9101，用 SSH 隧道：
-ssh -L 9101:127.0.0.1:9101 nas
-#    浏览器访问 http://127.0.0.1:9101/，用 .env 里的账号密码登录
+docker --version          # 20.10+
+docker compose version    # v2（不是老的 docker-compose）
 ```
 
-登录后在「设置 → 管理端密码」可以改密码（改完需重新登录）。
+### 1. 获取代码
 
-S3 端口是 `9100`，密钥在「访问密钥」页面创建。
+```bash
+git clone https://github.com/st1341815/oneoss.git
+cd oneoss
+```
 
-> 想内网直接访问管理端，把 compose 里的 `127.0.0.1:9101:9101` 改成 `9101:9101`。**不要映射到公网**——Basic/表单登录都是明文传输，公网必须走 HTTPS 反代。
+不想用 git 也行——下载 `docker-compose.yml` 和 `.env.example` 两个文件即可，镜像从 GHCR 拉。
+
+### 2. 配置 .env
+
+```bash
+cp .env.example .env
+vi .env
+```
+
+最少改这三项：
+
+```dotenv
+# 管理端登录密码，至少 12 位。为空时容器拒绝启动。
+OSS_ADMIN_PASSWORD=你的密码
+
+# 对外地址：Endpoint 展示和分享链接都用它。
+# 不填的话容器只会报自己的 172.x 内网地址，局域网其他设备打不开。
+OSS_PUBLIC_ENDPOINT=http://192.168.1.10:9100
+
+# 数据目录的属主。飞牛/群晖通常是 1000，群晖也可能是 1026。
+# 用 `id 你的用户名` 查，或者先启动看报错再改。
+PUID=1000
+PGID=1000
+```
+
+可选：
+
+```dotenv
+# 预置 S3 密钥，省去首次启动后去文件里翻
+OSS_AK=AKIAIOSFODNN7EXAMPLE
+OSS_SK=wJalrXUtnFEMI/K7MDENG
+```
+
+### 3. 准备目录并启动
+
+```bash
+mkdir -p data buckets/photos buckets/backups
+docker compose up -d
+```
+
+### 4. 验证
+
+```bash
+docker compose ps
+# 期望：Up (healthy)，健康检查有 20 秒启动宽限期
+
+curl -s http://127.0.0.1:9101/healthz    # ok
+curl -s http://127.0.0.1:9100/__health   # {"ok":true}
+```
+
+容器起不来先看日志：
+
+```bash
+docker compose logs --tail 30
+```
+
+常见原因：`/data` 属主不对（改 PUID/PGID 或 `sudo chown -R 1000:1000 ./data`）、端口被占。
+
+### 5. 登录管理端
+
+管理端默认只绑 `127.0.0.1:9101`，从别的机器访问需要 SSH 隧道：
+
+```bash
+ssh -L 9101:127.0.0.1:9101 你的NAS
+```
+
+然后浏览器打开 `http://127.0.0.1:9101/`，用 `.env` 里的账号密码登录。
+
+> 想内网直接访问，把 compose 里的 `"127.0.0.1:9101:9101"` 改成 `"9101:9101"`，再 `docker compose up -d`。
+> **不要映射到公网**——表单登录是明文传输，公网必须走 HTTPS 反代。
+
+### 6. 初始化
+
+登录后按顺序做三件事：
+
+1. **改密码**：「设置 → 管理端密码」。改完需重新登录，`.env` 里的 `OSS_ADMIN_PASSWORD` 从此不再生效。
+2. **建存储桶**：「存储桶 → 新建」，存储位置选「挂载目录」，从 `/buckets` 下的子目录里挑。
+3. **建访问密钥**：「访问密钥 → 新建」，客户端用这个连 S3。
+
+### 7. 常用运维命令
+
+```bash
+docker compose logs -f --tail 50      # 看日志
+docker compose restart                # 重启
+docker compose down                   # 停止并删除容器（数据保留）
+docker compose down -v                # ⚠️ 连数据卷一起删，慎用
+
+# 升级
+docker compose pull && docker compose up -d
+```
+
+### 8. compose 里改了什么
+
+```yaml
+ports:
+  - "9100:9100"              # S3 API，给 rclone/boto3 用
+  - "127.0.0.1:9101:9101"    # 管理端，只绑本机
+volumes:
+  - ./data:/data             # 元数据 + 内部存储，必须是本地盘
+  - ./buckets:/buckets       # 目录桶，对象在这里就是普通文件
+```
+
+`/data` 不能放 NFS/SMB——bbolt 的 `flock` 在网络文件系统上不可靠，会静默损坏数据库。启动时会检测并拒绝。
+
+完整运维说明（备份恢复、排错、迁移）见 [docs/docker.md](docs/docker.md)。
 
 ---
 
@@ -75,7 +173,7 @@ S3 端口是 `9100`，密钥在「访问密钥」页面创建。
 
 ### Docker（推荐）
 
-见上面的[快速开始](#快速开始)。完整运维说明（目录结构、备份恢复、排错）在 [docs/docker.md](docs/docker.md)。
+见上面的[快速开始](#快速开始docker-compose)。完整运维说明（目录结构、备份恢复、排错）在 [docs/docker.md](docs/docker.md)。
 
 ### 飞牛 fnOS 应用包（可选）
 

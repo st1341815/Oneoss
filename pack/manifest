@@ -1,5 +1,5 @@
 appname=oneoss
-version=1.2.0
+version=1.2.1
 display_name=单人对象存储
 desc=面向单人自用的轻量 S3 兼容对象存储。对象以真实文件形式落盘，文件管理器与 SMB 直接可见；支持存储桶、访问密钥、分段上传、分享链接与公共读策略。Docker 与 fnOS 双发行。
 platform=x86

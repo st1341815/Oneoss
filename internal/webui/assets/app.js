@@ -1208,8 +1208,11 @@ TLS             局域网 http，公网请使用 https 反代`,
     setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .2s"; setTimeout(() => el.remove(), 220); }, 3200);
   }
 
+  // stack=true 时叠加在现有弹窗之上，不关闭下层。
+  // 目录选择器必须这样用：它要从建桶弹窗里的 input 取值回填，
+  // 一旦把建桶弹窗关掉，input 就成了脱离 DOM 的孤儿节点。
   function modal(html, opts = {}) {
-    closeModal();
+    if (!opts.stack) closeModal();
     const mask = document.createElement("div");
     mask.className = "modal-mask";
     mask.innerHTML = `<div class="modal ${opts.wide ? "wide" : ""} ${opts.className || ""}" role="dialog" aria-modal="true">${html}</div>`;
@@ -1774,17 +1777,17 @@ const url = await getSignedUrl(
         <button type="button" class="btn" data-modal-cancel>取消</button>
         <button type="button" class="btn btn-soft" data-manual>手动输入路径</button>
       </div>`;
-    const mask = modal(html);
+    const mask = modal(html, { stack: true });
     mask.addEventListener("click", (ev) => {
       const item = ev.target.closest("[data-path]");
       if (item && !item.disabled) {
         input.value = item.dataset.path;
-        closeModal();
+        mask.remove();          // 只关目录选择器，建桶弹窗保留
         toast("已选择 " + item.dataset.path, "ok");
         return;
       }
       if (ev.target.closest("[data-manual]")) {
-        closeModal();
+        mask.remove();
         input.readOnly = false;
         input.focus();
       }
@@ -2049,7 +2052,13 @@ const url = await getSignedUrl(
   });
 
   document.addEventListener("click", (e) => {
-    if (e.target.closest("[data-modal-cancel]")) closeModal();
+    const cancelBtn = e.target.closest("[data-modal-cancel]");
+    if (cancelBtn) {
+      const mask = cancelBtn.closest(".modal-mask");
+      if (mask) mask.remove();
+      else closeModal();
+      return;
+    }
   });
 
   document.addEventListener("change", (e) => {

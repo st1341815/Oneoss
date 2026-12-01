@@ -118,11 +118,12 @@ ssh -L 9101:127.0.0.1:9101 你的NAS
 
 ### 6. 初始化
 
-登录后按顺序做三件事：
+登录后按顺序做四件事：
 
 1. **改密码**：「设置 → 管理端密码」。改完需重新登录，`.env` 里的 `OSS_ADMIN_PASSWORD` 从此不再生效。
 2. **建存储桶**：「存储桶 → 新建」，存储位置选「挂载目录」，从 `/buckets` 下的子目录里挑。
 3. **建访问密钥**：「访问密钥 → 新建」，客户端用这个连 S3。
+4. **取连接参数**：「连接配置」顶部选中刚建好的密钥标签，Endpoint / Bucket / Access Key / Secret Access Key 都能单独复制，「复制全部参数」一次拿全；下方示例代码会按所选密钥和桶自动生成。
 
 ### 7. 常用运维命令
 
@@ -166,6 +167,7 @@ volumes:
 | **表单登录** | 独立登录页 + HttpOnly Cookie 会话，不再是浏览器原生弹窗 |
 | **密码管理** | bcrypt 哈希存库，界面可改；连续 5 次失败锁定 15 分钟 |
 | **密钥作用域** | 访问密钥可限定到单个桶，可设只读 |
+| **连接即取即用** | 连接配置页与密钥标签组同源：切换密钥即同步 Access Key / Secret / 示例；Endpoint、Bucket、Secret 一键复制，示例里的桶名随所选桶生成 |
 | **流式打包** | 管理端一键把整个桶（或当前目录）打成 zip 下载，不占额外磁盘 |
 | **单二进制** | 约 8 MB 静态编译，前端 embed 在二进制里，无 CDN、无构建链 |
 
@@ -349,7 +351,7 @@ curl -u admin:密码 'http://127.0.0.1:9101/api/backup?scope=full' -o backup.tar
 ```bash
 # 需要 Go 1.25+
 CGO_ENABLED=0 go build -trimpath \
-  -ldflags "-s -w -X oneoss/internal/version.Version=1.2.0" \
+  -ldflags "-s -w -X oneoss/internal/version.Version=1.2.2" \
   -o oneoss ./cmd/ossd
 
 ./oneoss --version

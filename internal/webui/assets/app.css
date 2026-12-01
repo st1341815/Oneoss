@@ -320,6 +320,15 @@ body.nav-lock { overflow: hidden; }
 .kv .k svg { width: 14px; height: 14px; opacity: .6; }
 .kv .v { text-align: right; min-width: 0; font-size: 12.5px; display: flex; align-items: center; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
 .kv .v code, .kv .v .mono { min-width: 0; overflow-wrap: anywhere; }
+/* 连接配置：密钥标签选择器 + 桶下拉，行内用紧凑高度，避免撑破 kv 行 */
+.conn-pick { margin-bottom: 6px; }
+.kv .v .select.conn-bucket {
+  width: auto; min-width: 120px; max-width: 220px; height: 30px;
+  padding: 0 8px; font-size: 12.5px; flex: 0 1 auto;
+}
+@media (max-width: 560px) {
+  .kv .v .select.conn-bucket { max-width: 100%; }
+}
 .progress { height: 8px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
 .progress > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--primary), #6f97ff); }
 .legend { display: flex; justify-content: space-between; color: var(--text-3); font-size: 11.5px; margin-top: 8px; }

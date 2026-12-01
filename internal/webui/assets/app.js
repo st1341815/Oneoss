@@ -22,6 +22,10 @@
     activity: [],
     revealedSecrets: new Set(),
     connectTab: "aws",
+    // 连接配置页选中的密钥标签（存 accessKey，而不是下标：密钥列表会重排）
+    connectKey: sessionStorage.getItem("oneoss-connect-key") || "",
+    // 连接配置页选中的存储桶，用于生成 s3:// 路径与示例
+    connectBucket: sessionStorage.getItem("oneoss-connect-bucket") || "",
     bannerDismissed: sessionStorage.getItem("oneoss-banner") === "1",
     prefixFilter: "",
     // 由 /api/session 的 deployment 字段决定，见 COPY 表
@@ -757,6 +761,7 @@
         <td><button class="switch ${k.enabled ? "on" : ""}" data-act="toggle-key" data-access="${esc(k.accessKey)}" data-enabled="${k.enabled}" title="${k.enabled ? "停用" : "启用"}"></button></td>
         <td class="dim hide-sm nowrap">${k.lastUsed ? fmtAgo(k.lastUsed) : "从未使用"}</td>
         <td><div class="actions">
+          <button class="icon-btn" data-act="use-key-connect" data-access="${esc(k.accessKey)}" data-bucket="${esc((k.buckets || [])[0] || "")}" title="用于连接配置">${icon("plug")}</button>
           <button class="icon-btn" data-act="edit-key-scope" data-access="${esc(k.accessKey)}" title="编辑范围">${icon("shield")}</button>
           <button class="icon-btn" data-act="delete-key" data-access="${esc(k.accessKey)}" title="删除">${icon("trash")}</button>
         </div></td>
@@ -778,6 +783,7 @@
         <div class="key-card-foot">
           <span class="dim tiny">${k.lastUsed ? "最近使用 " + fmtAgo(k.lastUsed) : "从未使用"}</span>
           <div class="actions">
+            <button class="icon-btn" data-act="use-key-connect" data-access="${esc(k.accessKey)}" data-bucket="${esc((k.buckets || [])[0] || "")}" title="用于连接配置">${icon("plug")}</button>
             <button class="icon-btn" data-act="edit-key-scope" data-access="${esc(k.accessKey)}" title="编辑范围">${icon("shield")}</button>
             <button class="icon-btn" data-act="delete-key" data-access="${esc(k.accessKey)}" title="删除">${icon("trash")}</button>
           </div>
@@ -806,16 +812,58 @@
   }
 
   // ------------------------------------------------------------- connect
+  // 连接参数与「访问密钥」页的标签组同源：这边选中的密钥驱动 Access Key /
+  // Secret / 示例代码；密钥页也有「用于连接配置」可反向指定。
+  function maskAccessKey(a) {
+    const s = String(a || "");
+    return s.length > 8 ? `${s.slice(0, 4)}…${s.slice(-4)}` : s;
+  }
+
+  function keyOptionLabel(k) {
+    return `${k.label || "未命名"} · ${maskAccessKey(k.accessKey)}${k.enabled ? "" : "（已停用）"}`;
+  }
+
   async function renderConnect() {
     page("");
-    const [ov, keys] = await Promise.all([api("/api/overview"), api("/api/keys")]);
+    const [ov, keys, bucketData] = await Promise.all([
+      api("/api/overview"),
+      api("/api/keys"),
+      api("/api/buckets"),
+    ]);
     state.overview = ov;
     state.keys = keys.items || [];
+    state.buckets = bucketData.items || [];
     const endpoint = ov.publicEndpoint || ov.endpoint;
-    const enabled = state.keys.filter((k) => k.enabled);
-    const k = enabled[0] || state.keys[0] || { accessKey: "YOUR_ACCESS_KEY", secretKey: "YOUR_SECRET_KEY" };
     const region = ov.region || "us-east-1";
-    const snippets = {
+
+    // 选中项被删除时回落到第一个启用密钥；用户显式选中的停用密钥保留，
+    // 由上方横幅提示（强行跳回去会让下拉框"闪回"，也会丢掉用户当前查看的标签）。
+    const enabled = state.keys.filter((k) => k.enabled);
+    let picked = state.keys.find((k) => k.accessKey === state.connectKey) || null;
+    if (!picked) picked = enabled[0] || state.keys[0] || null;
+    state.connectKey = picked ? picked.accessKey : "";
+    sessionStorage.setItem("oneoss-connect-key", state.connectKey);
+    const k = picked || { accessKey: "YOUR_ACCESS_KEY", secretKey: "YOUR_SECRET_KEY" };
+    const revealed = !!picked && state.revealedSecrets.has(picked.accessKey);
+
+    // 密钥若限定了桶范围，Bucket 下拉只列它有权访问的桶，避免给出必然 403 的示例。
+    const scoped = picked && (picked.buckets || []).length ? picked.buckets.slice() : null;
+    const bucketNames = scoped || state.buckets.map((b) => b.name);
+    const bucket = bucketNames.includes(state.connectBucket) ? state.connectBucket : (bucketNames[0] || "");
+    state.connectBucket = bucket;
+    sessionStorage.setItem("oneoss-connect-bucket", bucket);
+    const bucketRef = bucket || "mybucket";
+
+    const paramsText = [
+      `Endpoint        ${endpoint}`,
+      `Bucket          ${bucketRef}`,
+      `Region          ${region}`,
+      `Access Key      ${k.accessKey}`,
+      `Secret Key      ${k.secretKey}`,
+      `Signature       AWS Signature V4`,
+      `Addressing      Path style / 路径风格`,
+    ].join("\n");
+    const rawSnippets = {
       aws: `# AWS CLI v2
 export AWS_ACCESS_KEY_ID='${k.accessKey}'
 export AWS_SECRET_ACCESS_KEY='${k.secretKey}'
@@ -856,6 +904,7 @@ s3.upload_file("photo.jpg", "mybucket", "photos/photo.jpg")
 print(s3.list_objects_v2(Bucket="mybucket", Prefix="photos/"))`,
       other: `# 通用 S3 客户端填写方式
 Endpoint        ${endpoint}
+Bucket          ${bucketRef}
 Access Key      ${k.accessKey}
 Secret Key      ${k.secretKey}
 Region          ${region}
@@ -863,21 +912,41 @@ Signature       AWS Signature V4
 Addressing      Path style / 路径风格
 TLS             局域网 http，公网请使用 https 反代`,
     };
+    // 示例里的 mybucket 换成当前选中的桶，避免复制后还要手工替换。
+    const snippets = {};
+    for (const id of Object.keys(rawSnippets)) {
+      snippets[id] = rawSnippets[id].split("mybucket").join(bucketRef);
+    }
     const tabs = [["aws", "AWS CLI"], ["rclone", "rclone"], ["boto3", "Python boto3"], ["other", "其他客户端"]];
 
     page(`
       <div class="page-head">
         <div><h1>连接配置</h1><p>将下面的参数填入任意兼容 S3 的客户端即可开始使用。</p></div>
-        <div class="head-actions"><button class="btn" data-act="copy" data-copy="${esc(snippetText(snippets[state.connectTab]))}">${icon("copy")}复制当前示例</button></div>
+        <div class="head-actions">
+          <button class="btn btn-primary" data-act="copy" data-copy="${esc(paramsText)}">${icon("copy")}复制全部参数</button>
+          <button class="btn" data-act="copy" data-copy="${esc(snippetText(snippets[state.connectTab]))}">${icon("copy")}复制当前示例</button>
+        </div>
       </div>
-      ${!enabled.length ? `<div class="banner warn" style="margin-bottom:16px"><div class="b-icon">${icon("alert")}</div><div class="b-body"><b>没有启用的访问密钥</b><p>示例中的密钥为占位符。请先到“访问密钥”页面创建并启用一对密钥。</p><div class="b-actions"><a class="btn btn-sm" href="#/keys">前往访问密钥</a></div></div></div>` : ""}
+      ${picked && picked.enabled ? "" : `<div class="banner warn" style="margin-bottom:16px"><div class="b-icon">${icon("alert")}</div><div class="b-body"><b>没有启用的访问密钥</b><p>${picked ? "所选密钥已被停用，客户端会认证失败。" : "示例中的密钥为占位符。"}请先到“访问密钥”页面创建并启用一对密钥。</p><div class="b-actions"><a class="btn btn-sm" href="#/keys">前往访问密钥</a></div></div></div>`}
       ${ov.publicEndpoint ? "" : `<div class="banner info" style="margin-bottom:16px"><div class="b-icon">${icon("network")}</div><div class="b-body"><b>当前显示局域网地址</b><p>未配置公网 / 反向代理地址，Endpoint 使用本机局域网 IP 与 S3 端口，仅支持 HTTP。需要公网访问时，请先用 Lucky / Nginx 反向代理并启用 HTTPS，再在“设置”中填写反代地址。</p><div class="b-actions"><a class="btn btn-sm" href="#/network">查看反代方案</a><a class="btn btn-sm btn-ghost" href="#/settings">去设置</a></div></div></div>`}
       <div class="stack">
         <div class="grid2-even">
           <div class="card"><div class="card-head"><h2>连接参数</h2><span class="badge primary">Path style</span></div><div class="card-body">
+            <div class="field conn-pick">
+              <label for="connect-key">密钥标签组</label>
+              <select class="select" id="connect-key"${state.keys.length ? "" : " disabled"}>
+                ${state.keys.length
+                  ? state.keys.map((x) => `<option value="${esc(x.accessKey)}"${x.accessKey === k.accessKey ? " selected" : ""}>${esc(keyOptionLabel(x))}</option>`).join("")
+                  : `<option value="">尚无访问密钥</option>`}
+              </select>
+              <div class="help">与“访问密钥”页的标签一一对应。切换后 Access Key、Secret 与下方示例同步更新。</div>
+            </div>
             ${copyRow("Endpoint", endpoint, "http")}
+            ${bucketRow(bucketNames, bucket)}
+            ${scoped ? `<div class="dim tiny" style="margin:-4px 0 8px">该密钥只允许访问 ${esc(scoped.join("、"))}，Bucket 下拉已按密钥范围过滤。</div>` : ""}
             ${copyRow("Region", region, "network")}
             ${copyRow("Access Key", k.accessKey, "key")}
+            ${secretRow(k, picked, revealed)}
             <div class="kv" style="margin-top:4px">
               <div class="row"><span class="k">${icon("shield")}签名版本</span><span class="v">AWS Signature V4</span></div>
               <div class="row"><span class="k">${icon("link")}寻址方式</span><span class="v">Path style（必须）</span></div>
@@ -906,7 +975,25 @@ TLS             局域网 http，公网请使用 https 反代`,
   function copyRow(label, value, ic) {
     return `<div class="kv"><div class="row"><span class="k">${icon(ic)}${esc(label)}</span><span class="v" style="flex:1;justify-content:flex-end">
       <code class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%">${esc(value)}</code>
-      <button class="icon-btn" data-act="copy" data-copy="${esc(value)}" title="复制">${icon("copy")}</button></span></div></div>`;
+      <button class="icon-btn" data-act="copy" data-copy="${esc(value)}" title="复制 ${esc(label)}">${icon("copy")}</button></span></div></div>`;
+  }
+
+  // Bucket 行：既能切换要连接的桶，也能一键复制桶名。
+  function bucketRow(names, cur) {
+    const opts = names.length
+      ? names.map((n) => `<option value="${esc(n)}"${n === cur ? " selected" : ""}>${esc(n)}</option>`).join("")
+      : `<option value="">尚无存储桶</option>`;
+    return `<div class="kv"><div class="row"><span class="k">${icon("bucket")}Bucket</span><span class="v" style="flex:1;justify-content:flex-end">
+      <select class="select conn-bucket" id="connect-bucket"${names.length ? "" : " disabled"} title="选择要连接的存储桶">${opts}</select>
+      <button class="icon-btn" data-act="copy" data-copy="${esc(cur || "mybucket")}" title="复制 Bucket 名称">${icon("copy")}</button></span></div></div>`;
+  }
+
+  // Secret 默认打码，眼睛按钮按 accessKey 记在 revealedSecrets 里，和密钥页一致。
+  function secretRow(k, picked, revealed) {
+    return `<div class="kv"><div class="row"><span class="k">${icon("shield")}Secret Access Key</span><span class="v" style="flex:1;justify-content:flex-end">
+      <code class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%">${esc(revealed ? k.secretKey : "••••••••••••••••")}</code>
+      ${picked ? `<button class="icon-btn" data-act="reveal-connect" data-access="${esc(picked.accessKey)}" title="${revealed ? "隐藏" : "显示"} Secret">${icon(revealed ? "eyeoff" : "eye")}</button>` : ""}
+      <button class="icon-btn" data-act="copy" data-copy="${esc(k.secretKey)}" title="复制 Secret Access Key">${icon("copy")}</button></span></div></div>`;
   }
 
   // ------------------------------------------------------------- network
@@ -2021,6 +2108,19 @@ const url = await getSignedUrl(
           await renderKeys();
           break;
         }
+        case "reveal-connect": {
+          const a = el.dataset.access;
+          if (state.revealedSecrets.has(a)) state.revealedSecrets.delete(a); else state.revealedSecrets.add(a);
+          await renderConnect();
+          break;
+        }
+        case "use-key-connect": {
+          // 从密钥页带着标签跳到连接配置，选中态由 state.connectKey 承接。
+          state.connectKey = el.dataset.access || "";
+          state.connectBucket = el.dataset.bucket || state.connectBucket;
+          if (state.route === "connect") await renderConnect(); else location.hash = "#/connect";
+          break;
+        }
         case "toggle-key": {
           const access = el.dataset.access;
           const enabled = el.dataset.enabled === "true";
@@ -2061,11 +2161,23 @@ const url = await getSignedUrl(
     }
   });
 
-  document.addEventListener("change", (e) => {
+  document.addEventListener("change", async (e) => {
     if (e.target && e.target.id === "theme-mode") {
       localStorage.setItem(THEME_KEY, e.target.value);
       applyTheme();
       toast("外观已更新");
+      return;
+    }
+    // 连接配置与密钥标签组同步：换标签 / 换桶后整页参数与示例刷新。
+    if (e.target && e.target.id === "connect-key") {
+      state.connectKey = e.target.value;
+      await renderConnect();
+      return;
+    }
+    if (e.target && e.target.id === "connect-bucket") {
+      state.connectBucket = e.target.value;
+      await renderConnect();
+      return;
     }
   });
 

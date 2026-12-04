@@ -20,8 +20,11 @@ type authInfo struct {
 	SigningKey  []byte
 	Scope       string
 	AmzDate     string
-	Buckets     []string
-	ReadOnly    bool
+	// SeedSignature 是 Authorization 头里的 Signature，流式分块签名里
+	// 第一个 chunk 的 previous-signature 就是它。
+	SeedSignature string
+	Buckets       []string
+	ReadOnly      bool
 }
 
 // allowsBucket reports whether the authenticated key may touch bucket. An empty
@@ -290,14 +293,15 @@ func (s *Server) authenticate(r *http.Request) (*authInfo, error) {
 	}
 
 	info := &authInfo{
-		AccessKey:   accessKey,
-		PayloadHash: payloadHash,
-		Presigned:   presigned,
-		SigningKey:  sigKey,
-		Scope:       scope,
-		AmzDate:     amzDate,
-		Buckets:     access.Buckets,
-		ReadOnly:    access.ReadOnly,
+		AccessKey:     accessKey,
+		PayloadHash:   payloadHash,
+		Presigned:     presigned,
+		SigningKey:    sigKey,
+		Scope:         scope,
+		AmzDate:       amzDate,
+		SeedSignature: strings.ToLower(providedSig),
+		Buckets:       access.Buckets,
+		ReadOnly:      access.ReadOnly,
 	}
 	switch payloadHash {
 	case "STREAMING-AWS4-HMAC-SHA256-PAYLOAD":

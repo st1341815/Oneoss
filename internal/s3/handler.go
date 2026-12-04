@@ -542,8 +542,18 @@ func (s *Server) handlePutObject(w http.ResponseWriter, r *http.Request, bucket,
 	if settings, err := s.Store.Settings(); err == nil {
 		maxSize = settings.MaxUploadSize
 	}
-	if maxSize > 0 && r.ContentLength > maxSize {
-		return errEntityTooLarge
+	if maxSize > 0 {
+		// aws-chunked 的 Content-Length 是编码后长度（每 64KB 多出约 90 字节
+		// 的 chunk 头），拿它比较会把刚好卡在阈值上的对象误拒。
+		declared := r.ContentLength
+		if v := r.Header.Get("X-Amz-Decoded-Content-Length"); v != "" {
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+				declared = n
+			}
+		}
+		if declared > maxSize {
+			return errEntityTooLarge
+		}
 	}
 	body, err := decodeBody(r.Body, ai, r.Header)
 	if err != nil {
@@ -563,6 +573,9 @@ func (s *Server) handlePutObject(w http.ResponseWriter, r *http.Request, bucket,
 	shaHash := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, md5Hash, shaHash), body)
 	if err != nil {
+		if errors.Is(err, errChecksumMismatch) {
+			return newError("BadDigest", "The checksum you specified did not match what we received.", http.StatusBadRequest)
+		}
 		return errInvalidArgument.withMessage("Failed to read request body: " + err.Error())
 	}
 	if r.ContentLength >= 0 && !isChunkedEncoding(r) && n != r.ContentLength {
@@ -773,12 +786,28 @@ func (s *Server) handleUploadPart(w http.ResponseWriter, r *http.Request, bucket
 		_ = removeIfExists(tmpName)
 	}()
 	h := md5.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), body)
+	shaHash := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h, shaHash), body)
 	if err != nil {
-		return err
+		if errors.Is(err, errChecksumMismatch) {
+			return newError("BadDigest", "The checksum you specified did not match what we received.", http.StatusBadRequest)
+		}
+		return errInvalidArgument.withMessage("Failed to read request body: " + err.Error())
 	}
 	if err := tmp.Close(); err != nil {
 		return err
+	}
+	// PutObject 做了这些校验，UploadPart 之前漏了：分片上传因此可以带着
+	// 错误的 x-amz-decoded-content-length 或 payload hash 通过。
+	if v := r.Header.Get("X-Amz-Decoded-Content-Length"); v != "" {
+		if want, err := strconv.ParseInt(v, 10, 64); err == nil && n != want {
+			return errIncompleteBody
+		}
+	}
+	if ai != nil && len(ai.PayloadHash) == 64 && !ai.Streaming {
+		if hex.EncodeToString(shaHash.Sum(nil)) != strings.ToLower(ai.PayloadHash) {
+			return newError("XAmzContentSHA256Mismatch", "The provided 'x-amz-content-sha256' header does not match what was computed.", http.StatusBadRequest)
+		}
 	}
 	etag := hex.EncodeToString(h.Sum(nil))
 	if err := s.Store.PutPart(uploadID, store.Part{

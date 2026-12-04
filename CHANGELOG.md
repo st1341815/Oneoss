@@ -2,6 +2,45 @@
 
 本项目的版本号与提交信息严格对应：每个改动都带版本号，不产生无版本的中间产物。
 
+## v1.2.3 · 修复流式分块签名，mc / Java SDK 可上传
+
+用 `mc` 或任何走 SigV4 分块签名的客户端连 HTTP endpoint 上传，一律报
+`chunk signature mismatch`。
+
+**根因**：`internal/s3/chunked.go` 的 `prevSig` 从空串起手，而 AWS 规范要求
+第一个 chunk 的 previous-signature 等于 seed signature（Authorization 头里的
+`Signature`）；`authInfo` 当时根本没保存它。签名链从起点就断，后面每个 chunk
+连锁不匹配。
+
+这条路径平时被掩盖着：boto3 / AWS SDK for Go 默认用 `UNSIGNED-PAYLOAD`，
+不经过验签；而 minio-go 在非 TLS endpoint 上默认启用 streaming signature，
+Java SDK 的 S3 客户端也默认开 chunked encoding——所以 `mc` 连
+`http://192.168.1.10:9100` 必然失败。
+
+### 变化
+
+- **首块 previous-signature** 改为 seed signature（`authInfo.SeedSignature`）
+- **终止块**（`0;chunk-signature=`）补上验签，尾部截断不再可行
+- **trailer checksum**：按 `x-amz-trailer` 声明的算法（CRC32 / CRC32C /
+  SHA1 / SHA256）边解码边累计，与 trailer 值比对，不符返回 `BadDigest`
+  （此前错误 checksum 也放行）
+- **`Content-Encoding: aws-chunked` 但 payload 未签**时也解码，chunk 元数据
+  不再被原样写进对象
+- **`UploadPart`** 补上 decoded-length 与 payload hash 校验，与 `PutObject` 对齐
+- **大小限制**改用 `x-amz-decoded-content-length`，避免 aws-chunked 编码后
+  长度误触 `MaxUploadSize`
+
+### 验证
+
+- `go test ./...` 全绿。测试向量改为按规范用 seed signature 起手——原来的
+  生成器和实现共享同一个错误假设，所以测不出问题；另加"空 seed 必须失败"
+  的防回归用例。
+- minio-go 上传 100KB（跨 2 chunk）：修复前 `chunk signature mismatch`，
+  修复后 200。
+- boto3 默认 / CRC32 / SHA1 / SHA256 / 12MB multipart 全部通过。
+- 新旧版本对照矩阵：普通 PUT、presigned、正确 trailer 行为不变；错误 trailer
+  与空 seed 请求按预期被拒。
+
 ## v1.2.2 · 连接配置与密钥标签组同步，参数可复制
 
 「连接配置」页的连接参数原来只认第一个启用密钥，Secret 与 Bucket 也不在

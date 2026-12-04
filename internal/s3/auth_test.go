@@ -2,8 +2,11 @@ package s3
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"log/slog"
 	"net/http"
@@ -304,9 +307,14 @@ func TestAuthenticateAnonymousAndMalformed(t *testing.T) {
 	}
 }
 
-func streamingChunkedBody(signingKey []byte, scope, amzDate string, chunks [][]byte) []byte {
+// streamingChunkedBody 按 AWS 规范生成流式分块 body。
+//
+// 关键点：第一个 chunk 的 previous-signature 是 seed signature（Authorization
+// 头里的 Signature），不是空串。测试向量必须按规范生成，否则测试和实现会
+// 共享同一个错误假设，测不出兼容性问题。
+func streamingChunkedBody(signingKey []byte, scope, amzDate, seedSig string, chunks [][]byte) []byte {
 	var buf bytes.Buffer
-	prev := ""
+	prev := seedSig
 	sign := func(data []byte) string {
 		stringToSign := strings.Join([]string{
 			"AWS4-HMAC-SHA256-PAYLOAD",
@@ -341,16 +349,20 @@ func TestChunkedReader(t *testing.T) {
 	_, key := newTestServer(t)
 	const amzDate = "20260101T000000Z"
 	const scope = "20260101/us-east-1/s3/aws4_request"
+	// seed signature 就是 Authorization 头里的 Signature。测试里用固定值，
+	// 让向量与 AWS 规范对齐，而不是与实现对齐。
+	const seedSig = "4f232c4386841ef735655705268965c44a0e4690baa4adea153f7db9fa80a0a9"
 	ai := &authInfo{
-		SigningKey: deriveSigningKey(key.SecretKey, "20260101", "us-east-1", "s3"),
-		Scope:      scope,
-		AmzDate:    amzDate,
+		SigningKey:    deriveSigningKey(key.SecretKey, "20260101", "us-east-1", "s3"),
+		Scope:         scope,
+		AmzDate:       amzDate,
+		SeedSignature: seedSig,
 	}
 	chunks := [][]byte{[]byte("hello "), []byte("world"), []byte("!")}
 	total := int64(len("hello world!"))
-	body := streamingChunkedBody(ai.SigningKey, scope, amzDate, chunks)
+	body := streamingChunkedBody(ai.SigningKey, scope, amzDate, seedSig, chunks)
 
-	r := newChunkedReader(bytes.NewReader(body), ai, total, true)
+	r := newChunkedReader(bytes.NewReader(body), ai, total, true, nil)
 	got, err := io.ReadAll(r)
 	if err != nil {
 		t.Fatalf("read chunked body: %v", err)
@@ -359,24 +371,67 @@ func TestChunkedReader(t *testing.T) {
 		t.Errorf("chunked body = %q", got)
 	}
 
+	// 首块用空串起手（曾经的实现）：必须失败。这条防的是回归——
+	// 一旦有人把 prevSig 初始化改回 ""，规范客户端会全部连不上。
+	badSeed := streamingChunkedBody(ai.SigningKey, scope, amzDate, "", chunks)
+	r = newChunkedReader(bytes.NewReader(badSeed), ai, total, true, nil)
+	if _, err := io.ReadAll(r); err == nil {
+		t.Error("empty previous-signature on first chunk was accepted")
+	}
+
 	// Truncate the declared decoded length: the first chunk must fail.
-	r = newChunkedReader(bytes.NewReader(body), ai, 3, true)
+	r = newChunkedReader(bytes.NewReader(body), ai, 3, true, nil)
 	if _, err := io.ReadAll(r); err == nil {
 		t.Error("chunk exceeding declared decoded length was accepted")
 	}
 
 	// Flip one payload byte: the chunk signature must fail.
 	tampered := bytes.Replace(body, []byte("world"), []byte("World"), 1)
-	r = newChunkedReader(bytes.NewReader(tampered), ai, total, true)
+	r = newChunkedReader(bytes.NewReader(tampered), ai, total, true, nil)
 	if _, err := io.ReadAll(r); err == nil {
 		t.Error("tampered chunk payload was accepted")
 	}
 
 	// Remove the first chunk signature.
 	unsigned := bytes.Replace(body, []byte("chunk-signature="), []byte("chunk-signature=0"), 1)
-	r = newChunkedReader(bytes.NewReader(unsigned), ai, total, true)
+	r = newChunkedReader(bytes.NewReader(unsigned), ai, total, true, nil)
 	if _, err := io.ReadAll(r); err == nil {
 		t.Error("missing chunk signature was accepted")
+	}
+
+	// 篡改终止块签名：尾部截断必须被拒。
+	finalTampered := bytes.Replace(body, []byte("0;chunk-signature="), []byte("0;chunk-signature=0"), 1)
+	r = newChunkedReader(bytes.NewReader(finalTampered), ai, total, true, nil)
+	if _, err := io.ReadAll(r); err == nil {
+		t.Error("tampered final chunk signature was accepted")
+	}
+}
+
+// TestChunkedTrailerChecksum 覆盖 STREAMING-UNSIGNED-PAYLOAD-TRAILER：
+// chunk 本身没有签名，唯一的完整性依据是 trailer 里的对象级 checksum。
+func TestChunkedTrailerChecksum(t *testing.T) {
+	data := []byte("hello world!")
+	sum := crc32.NewIEEE()
+	_, _ = sum.Write(data)
+	good := base64.StdEncoding.EncodeToString(sum.Sum(nil))
+
+	body := func(v string) []byte {
+		return []byte(fmt.Sprintf("%x\r\n%s\r\n0\r\nx-amz-checksum-crc32:%s\r\n\r\n", len(data), data, v))
+	}
+	names := []string{"x-amz-checksum-crc32"}
+
+	r := newChunkedReader(bytes.NewReader(body(good)), nil, int64(len(data)), false, names)
+	got, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("valid trailer checksum rejected: %v", err)
+	}
+	if string(got) != string(data) {
+		t.Errorf("decoded body = %q", got)
+	}
+
+	r = newChunkedReader(bytes.NewReader(body("AAAAAA==")), nil, int64(len(data)), false, names)
+	if _, err := io.ReadAll(r); !errors.Is(err, errChecksumMismatch) {
+		t.Errorf("wrong trailer checksum: err = %v, want errChecksumMismatch", err)
 	}
 }
 
@@ -402,17 +457,33 @@ func TestDecodeBody(t *testing.T) {
 
 	ai := &authInfo{
 		Streaming:   true,
-		PayloadHash: "STREAMING-AWS4-HMAC-SHA256-PAYLOAD",
+		PayloadHash: "STREAMING-UNSIGNED-PAYLOAD-TRAILER",
 		SigningKey:  []byte("key"),
 		Scope:       "20260101/us-east-1/s3/aws4_request",
 		AmzDate:     "20260101T000000Z",
 	}
 	h.Set("X-Amz-Decoded-Content-Length", "3")
-	r, err = decodeBody(strings.NewReader("3;chunk-signature=x\r\nabc\r\n0\r\n\r\n"), ai, h)
+	r, err = decodeBody(strings.NewReader("3\r\nabc\r\n0\r\n\r\n"), ai, h)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.(*chunkedReader); !ok {
 		t.Errorf("streaming body type = %T, want *chunkedReader", r)
+	}
+	if got, err := io.ReadAll(r); err != nil || string(got) != "abc" {
+		t.Errorf("streaming body = %q, err = %v", got, err)
+	}
+
+	// Content-Encoding: aws-chunked 但 payload 未签：仍必须解码，否则
+	// chunk 元数据会被当成对象内容原样写进去。
+	h = http.Header{}
+	h.Set("Content-Encoding", "aws-chunked")
+	h.Set("X-Amz-Decoded-Content-Length", "3")
+	r, err = decodeBody(strings.NewReader("3\r\nabc\r\n0\r\n\r\n"), nil, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(r); err != nil || string(got) != "abc" {
+		t.Errorf("aws-chunked body = %q, err = %v", got, err)
 	}
 }

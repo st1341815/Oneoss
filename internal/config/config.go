@@ -12,6 +12,10 @@ import (
 	"strings"
 )
 
+// minAdminPasswordLen 与 admin.minPasswordLen 保持一致（8 位）。
+// 两处都保留字面量，避免 config 反向依赖 admin 包。
+const minAdminPasswordLen = 8
+
 // SlogLevel 把日志级别字符串转成 slog.Level。未知值一律回落到 info：
 // 后台改错级别不该让服务静默变成"什么都看不到"或"刷屏"。
 func SlogLevel(v string) slog.Level {
@@ -52,10 +56,22 @@ type Config struct {
 	//
 	// AdminAddr 为空表示不监听管理端 TCP 端口，fpk 版走 Unix Socket。
 	AdminAddr     string `json:"admin_addr"`
-	AdminAuthMode string `json:"admin_auth_mode"` // basic | token | gateway
+	AdminAuthMode string `json:"admin_auth_mode"` // basic | token | gateway | form
 	AdminUser     string `json:"admin_user"`
 	AdminPassword string `json:"admin_password"`
 	AdminToken    string `json:"admin_token"`
+
+	// ---- 表单会话与访问控制
+	//
+	// 表单模式下：12 小时绝对过期，30 分钟无操作失效；
+	// 勾选「记住我」才换成 RememberMeDays 天持久 Cookie。
+	SessionTTLHours    int      `json:"session_ttl_hours"`
+	SessionIdleMinutes int      `json:"session_idle_minutes"` // 0 表示不启用空闲超时
+	RememberMeDays     int      `json:"remember_me_days"`
+	ReauthMinutes      int      `json:"reauth_minutes"` // 敏感操作要求重新登录的窗口，0 关闭
+	TrustedProxies     []string `json:"trusted_proxies"`
+	ForceSecureCookie  bool     `json:"force_secure_cookie"`
+	CSPFrameAncestors  string   `json:"csp_frame_ancestors"`
 
 	// ---- 目录桶
 	//
@@ -92,6 +108,12 @@ func Default() Config {
 		AdminUser:     "admin",
 		RootsDir:      "/buckets",
 		DeleteMode:    "delete",
+
+		SessionTTLHours:    12,
+		SessionIdleMinutes: 30,
+		RememberMeDays:     7,
+		ReauthMinutes:      15,
+		CSPFrameAncestors:  "'self'",
 	}
 }
 
@@ -120,6 +142,22 @@ func Load(path string) (Config, error) {
 	cfg.GatewayPrefix = "/" + strings.Trim(cfg.GatewayPrefix, "/")
 	if cfg.DeleteMode != "trash" {
 		cfg.DeleteMode = "delete"
+	}
+	// 会话参数兜底：非法值不阻断启动，回落到默认值。
+	if cfg.SessionTTLHours <= 0 {
+		cfg.SessionTTLHours = 12
+	}
+	if cfg.SessionIdleMinutes < 0 {
+		cfg.SessionIdleMinutes = 0
+	}
+	if cfg.RememberMeDays <= 0 {
+		cfg.RememberMeDays = 7
+	}
+	if cfg.ReauthMinutes < 0 {
+		cfg.ReauthMinutes = 0
+	}
+	if strings.TrimSpace(cfg.CSPFrameAncestors) == "" {
+		cfg.CSPFrameAncestors = "'self'"
 	}
 	return cfg, nil
 }
@@ -164,6 +202,37 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("OSS_ADMIN_TOKEN"); v != "" {
 		cfg.AdminToken = v
+	}
+
+	// ---- 表单会话与访问控制
+	if v := os.Getenv("OSS_SESSION_TTL_HOURS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			cfg.SessionTTLHours = n
+		}
+	}
+	if v := os.Getenv("OSS_SESSION_IDLE_MINUTES"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			cfg.SessionIdleMinutes = n
+		}
+	}
+	if v := os.Getenv("OSS_REMEMBER_ME_DAYS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			cfg.RememberMeDays = n
+		}
+	}
+	if v := os.Getenv("OSS_REAUTH_MINUTES"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			cfg.ReauthMinutes = n
+		}
+	}
+	if v := os.Getenv("OSS_TRUSTED_PROXIES"); v != "" {
+		cfg.TrustedProxies = splitList(v)
+	}
+	if v := os.Getenv("OSS_ADMIN_FORCE_SECURE"); v == "1" || strings.EqualFold(v, "true") {
+		cfg.ForceSecureCookie = true
+	}
+	if v := os.Getenv("OSS_CSP_FRAME_ANCESTORS"); v != "" {
+		cfg.CSPFrameAncestors = v
 	}
 
 	// ---- 目录桶
@@ -225,15 +294,19 @@ func (c Config) Validate() error {
 		if c.AdminPassword == "" {
 			return errors.New("OSS_ADMIN_PASSWORD 未设置：拒绝以无认证方式启动管理端")
 		}
-		if len(c.AdminPassword) < 12 {
-			return errors.New("OSS_ADMIN_PASSWORD 至少 12 位")
+		if len(c.AdminPassword) < minAdminPasswordLen {
+			return errors.New("OSS_ADMIN_PASSWORD 至少 8 位")
 		}
 	case "token":
 		if len(c.AdminToken) < 32 {
 			return errors.New("OSS_ADMIN_TOKEN 至少 32 位")
 		}
 	case "gateway":
-		// fpk 版由飞牛网关注入身份，不校验
+		// 网关注入头只在飞牛 Unix Socket 后面可信；一旦同时监听 TCP，
+		// 任何能访问端口的人加一个 X-Trim-Isadmin: true 就是管理员。
+		if c.AdminAddr != "" {
+			return errors.New("OSS_ADMIN_AUTH=gateway 只能配合 Unix Socket 使用：请勿同时设置 OSS_ADMIN_ADDR")
+		}
 	default:
 		return fmt.Errorf("未知的 OSS_ADMIN_AUTH: %s（可选 basic / token / gateway）", c.AdminAuthMode)
 	}

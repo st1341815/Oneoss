@@ -10,7 +10,7 @@
 # 1. 准备
 git clone <repo> oneoss && cd oneoss
 cp .env.example .env
-vi .env                      # 至少改 OSS_ADMIN_PASSWORD（≥12 位）
+vi .env                      # 至少改 OSS_ADMIN_PASSWORD（≥8 位）
 
 # 2. 起服务
 docker compose up -d
@@ -92,8 +92,15 @@ ERROR open data store error=timeout
 | `OSS_ADMIN_ADDR` | `0.0.0.0:9101` | 管理端监听；留空则只走 Unix Socket（fpk 版） |
 | `OSS_ADMIN_AUTH` | `basic` | `basic` / `token` / `gateway` |
 | `OSS_ADMIN_USER` | `admin` | Basic 用户名 |
-| `OSS_ADMIN_PASSWORD` | — | **必填，≥12 位**，为空拒绝启动 |
+| `OSS_ADMIN_PASSWORD` | — | **必填，≥8 位**，为空拒绝启动 |
 | `OSS_ADMIN_TOKEN` | — | `token` 模式，≥32 位 |
+| `OSS_SESSION_TTL_HOURS` | `12` | 表单会话绝对过期小时数 |
+| `OSS_SESSION_IDLE_MINUTES` | `30` | 无操作多久后失效；`0` 关闭 |
+| `OSS_REMEMBER_ME_DAYS` | `7` | 登录页「记住我」的持久天数 |
+| `OSS_REAUTH_MINUTES` | `15` | 敏感操作要求重新登录的窗口；`0` 关闭 |
+| `OSS_TRUSTED_PROXIES` | — | 允许提供 `X-Forwarded-*` 的代理 IP/CIDR，逗号分隔；loopback 默认受信 |
+| `OSS_ADMIN_FORCE_SECURE` | `0` | 反代已终结 TLS 时强制给 Cookie 加 `Secure` |
+| `OSS_CSP_FRAME_ANCESTORS` | `'self'` | CSP `frame-ancestors`，跨源 iframe 嵌入时显式放开 |
 | `OSS_DATA_DIR` | `/data` | 元数据 + 内部桶 |
 | `OSS_ROOTS` | `/buckets` | 可绑定目录的根，也是白名单 |
 | `OSS_ROOT_ALLOW` | — | 白名单，逗号分隔；默认等于 `OSS_ROOTS` |
@@ -259,7 +266,7 @@ docker compose logs -f --tail 50
 2. **S3 端口不经登录校验**，只有 SigV4。公网访问必须经反代 + HTTPS + IP 限制。
 3. **`.bootstrap_secret` 读完就删**：`docker compose exec oneoss rm /data/.bootstrap_secret`
 4. **不要用 `OSS_DEV=1`**。它在容器内会被直接拒绝启动——这个开关会跳过所有认证。
-5. 密码至少 12 位。服务端只做长度校验，强度靠你自己。
+5. 密码至少 8 位。服务端只做长度校验，强度靠你自己。
 
 ---
 

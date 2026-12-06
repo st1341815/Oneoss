@@ -57,7 +57,7 @@ vi .env
 最少改这三项：
 
 ```dotenv
-# 管理端登录密码，至少 12 位。为空时容器拒绝启动。
+# 管理端登录密码，至少 8 位。为空时容器拒绝启动。
 OSS_ADMIN_PASSWORD=你的密码
 
 # 对外地址：Endpoint 展示和分享链接都用它。
@@ -266,6 +266,13 @@ s3.put_object(Bucket="photos", Key="2024/IMG_0001.jpg", Body=open("IMG_0001.jpg"
 | `OSS_ADMIN_USER` | `admin` | 登录用户名 |
 | `OSS_ADMIN_PASSWORD` | — | **仅首次启动用于初始化**，之后改密码走界面 |
 | `OSS_ADMIN_TOKEN` | — | `token` 模式用，≥32 位 |
+| `OSS_SESSION_TTL_HOURS` | `12` | 表单会话绝对过期小时数 |
+| `OSS_SESSION_IDLE_MINUTES` | `30` | 无操作多久后失效；`0` 关闭 |
+| `OSS_REMEMBER_ME_DAYS` | `7` | 登录页「记住我」的持久天数 |
+| `OSS_REAUTH_MINUTES` | `15` | 敏感操作要求重新登录的窗口；`0` 关闭 |
+| `OSS_TRUSTED_PROXIES` | — | 允许提供 `X-Forwarded-*` 的代理 IP/CIDR，逗号分隔；loopback 默认受信 |
+| `OSS_ADMIN_FORCE_SECURE` | `0` | 反代已终结 TLS 时强制给 Cookie 加 `Secure` |
+| `OSS_CSP_FRAME_ANCESTORS` | `'self'` | CSP `frame-ancestors`，跨源 iframe 嵌入时显式放开 |
 | `OSS_DATA_DIR` | `/data` | 元数据 + 内部存储 |
 | `OSS_ROOTS` | `/buckets` | 可绑定目录的根，也是白名单 |
 | `OSS_BOOTSTRAP_ACCESS_KEY` | — | 首次预置 AK（16–32 位大写字母/数字） |
@@ -351,7 +358,7 @@ curl -u admin:密码 'http://127.0.0.1:9101/api/backup?scope=full' -o backup.tar
 ```bash
 # 需要 Go 1.25+
 CGO_ENABLED=0 go build -trimpath \
-  -ldflags "-s -w -X oneoss/internal/version.Version=1.2.3" \
+  -ldflags "-s -w -X oneoss/internal/version.Version=1.2.4" \
   -o oneoss ./cmd/ossd
 
 ./oneoss --version

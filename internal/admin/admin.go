@@ -15,6 +15,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -114,6 +115,11 @@ func New(st *store.Store, cfg config.Config, started time.Time, act *Activity,
 func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := a.adminPath(r.URL.Path)
 
+	a.setSecurityHeaders(w)
+	if a.rejectCrossSite(w, r, p) {
+		return
+	}
+
 	// ── 白名单区：必须物理位于认证之前 ──────────────────────
 	// Docker healthcheck 用 wget，不带凭据。这两个分支一旦挪到认证
 	// 之后，容器会被自己判成 unhealthy 并反复重启。
@@ -180,6 +186,81 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.serveFile(w, r, strings.TrimPrefix(p, "/"))
+}
+
+// setSecurityHeaders 统一补齐安全响应头。
+// CSP 的 frame-ancestors 默认只允许同源 iframe（fnOS 桌面同源嵌入），
+// 跨源嵌入需要通过 OSS_CSP_FRAME_ANCESTORS 显式放开。
+func (a *Admin) setSecurityHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	frameAncestors := strings.TrimSpace(a.Cfg.CSPFrameAncestors)
+	if frameAncestors == "" {
+		frameAncestors = "'self'"
+	}
+	h.Set("Content-Security-Policy",
+		"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "+
+			"script-src 'self'; connect-src 'self'; frame-ancestors "+frameAncestors+
+			"; base-uri 'self'; form-action 'self'")
+}
+
+// rejectCrossSite 为状态变更请求加一道 CSRF 纵深：
+// Origin 必须与当前 Host 一致；JSON 接口必须声明 application/json。
+// SameSite=Lax 仍是主防线，这里防的是浏览器实现差异与旧客户端。
+func (a *Admin) rejectCrossSite(w http.ResponseWriter, r *http.Request, p string) bool {
+	switch r.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+	default:
+		return false
+	}
+	if !strings.HasPrefix(p, "/api/") {
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		// 浏览器无法伪造 X-Forwarded-Host；网关/反代改写 Host 时靠它兜底，
+		// 不会削弱 CSRF 防护（攻击页面只能用自己域的 Origin）。
+		xHost := r.Header.Get("X-Forwarded-Host")
+		if err != nil || u.Host == "" ||
+			(!strings.EqualFold(u.Host, r.Host) && !strings.EqualFold(u.Host, xHost)) {
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error": "跨站请求被拒绝。", "code": "bad_origin",
+			})
+			return true
+		}
+	}
+	// multipart 上传不能要求 JSON；其余带 body 的写接口必须是 JSON。
+	if r.ContentLength != 0 && !strings.Contains(p, "/upload") {
+		ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+		if ct != "" && !strings.HasPrefix(ct, "application/json") {
+			writeJSON(w, http.StatusUnsupportedMediaType, map[string]any{
+				"error": "请求必须使用 application/json。", "code": "bad_content_type",
+			})
+			return true
+		}
+	}
+	return false
+}
+
+// requireRecentAuth 让敏感操作要求较新的登录。basic/token/gateway 模式
+// 每次请求都带凭据，不存在会话老化问题，直接放行。
+func (a *Admin) requireRecentAuth(w http.ResponseWriter, r *http.Request) bool {
+	if a.Cfg.ReauthMinutes <= 0 {
+		return true
+	}
+	id := identityFrom(r.Context())
+	if id.Via != "session" || id.LoginAt.IsZero() {
+		return true
+	}
+	if time.Since(id.LoginAt) <= time.Duration(a.Cfg.ReauthMinutes)*time.Minute {
+		return true
+	}
+	writeJSON(w, http.StatusForbidden, map[string]any{
+		"error": fmt.Sprintf("登录已超过 %d 分钟，请重新登录后再执行此操作。", a.Cfg.ReauthMinutes),
+		"code":  "reauth",
+	})
+	return false
 }
 
 // handleSession 永远返回 200，让前端能区分"没认证"和"认证了但没权限"。
@@ -326,19 +407,20 @@ func (a *Admin) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		Remember bool   `json:"remember"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
 	// 用户名不匹配也计入失败次数，避免被用来枚举账号
 	if body.Username != a.Cfg.AdminUser {
-		a.Form.limiter.fail(clientKey(r))
+		a.Form.limiter.fail(a.Form.clientKey(r))
 		writeJSON(w, http.StatusUnauthorized, map[string]any{
 			"error": ErrBadCredentials.Error(), "code": "bad_credentials",
 		})
 		return
 	}
-	if err := a.Form.Login(w, r, body.Username, body.Password); err != nil {
+	if err := a.Form.Login(w, r, body.Username, body.Password, body.Remember); err != nil {
 		status := http.StatusUnauthorized
 		code := "bad_credentials"
 		switch {
@@ -581,6 +663,9 @@ func (a *Admin) handleListBuckets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Admin) handleCreateBucket(w http.ResponseWriter, r *http.Request) {
+	if !a.requireRecentAuth(w, r) {
+		return
+	}
 	var body struct {
 		Name     string `json:"name"`
 		RootPath string `json:"rootPath"`
@@ -784,6 +869,9 @@ func addTarFile(tw *tar.Writer, name string, size int64, mod time.Time, body io.
 // after restoring a data volume on a new NAS the folder usually has a different
 // path, and this is how the bucket is reconnected to it.
 func (a *Admin) handlePatchBucket(w http.ResponseWriter, r *http.Request, name string) {
+	if !a.requireRecentAuth(w, r) {
+		return
+	}
 	var body struct {
 		RootPath *string `json:"rootPath"`
 	}
@@ -814,6 +902,9 @@ func (a *Admin) handlePatchBucket(w http.ResponseWriter, r *http.Request, name s
 }
 
 func (a *Admin) handleDeleteBucket(w http.ResponseWriter, r *http.Request, name string) {
+	if !a.requireRecentAuth(w, r) {
+		return
+	}
 	err := a.Store.DeleteBucket(name)
 	switch err {
 	case nil:
@@ -1073,6 +1164,9 @@ func (a *Admin) handleListKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Admin) handleCreateKey(w http.ResponseWriter, r *http.Request) {
+	if !a.requireRecentAuth(w, r) {
+		return
+	}
 	var body struct {
 		Label    string   `json:"label"`
 		Buckets  []string `json:"buckets"`
@@ -1115,6 +1209,9 @@ func (a *Admin) validateKeyBuckets(in []string) ([]string, error) {
 }
 
 func (a *Admin) handlePatchKey(w http.ResponseWriter, r *http.Request, access string) {
+	if !a.requireRecentAuth(w, r) {
+		return
+	}
 	var body struct {
 		Enabled  *bool     `json:"enabled"`
 		Buckets  *[]string `json:"buckets"`
@@ -1156,6 +1253,9 @@ func (a *Admin) handlePatchKey(w http.ResponseWriter, r *http.Request, access st
 }
 
 func (a *Admin) handleDeleteKey(w http.ResponseWriter, r *http.Request, access string) {
+	if !a.requireRecentAuth(w, r) {
+		return
+	}
 	if err := a.Store.DeleteKey(access); err != nil {
 		writeErr(w, err)
 		return
@@ -1182,6 +1282,9 @@ func (a *Admin) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Admin) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
+	if !a.requireRecentAuth(w, r) {
+		return
+	}
 	var body struct {
 		CORSOrigins    *[]string `json:"corsOrigins"`
 		MaxUploadSize  *int64    `json:"maxUploadSize"`

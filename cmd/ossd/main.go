@@ -152,15 +152,27 @@ func main() {
 	}
 
 	auth, err := admin.NewAuthenticator(admin.AuthConfig{
-		Mode:     authMode,
-		User:     cfg.AdminUser,
-		Password: cfg.AdminPassword,
-		Token:    cfg.AdminToken,
-		DevMode:  cfg.DevMode,
+		Mode:              authMode,
+		User:              cfg.AdminUser,
+		Password:          cfg.AdminPassword,
+		Token:             cfg.AdminToken,
+		DevMode:           cfg.DevMode,
+		SessionTTL:        time.Duration(cfg.SessionTTLHours) * time.Hour,
+		SessionIdle:       time.Duration(cfg.SessionIdleMinutes) * time.Minute,
+		RememberTTL:       time.Duration(cfg.RememberMeDays) * 24 * time.Hour,
+		TrustedProxies:    cfg.TrustedProxies,
+		ForceSecureCookie: cfg.ForceSecureCookie,
 	}, st)
 	if err != nil {
 		logger.Error("管理端认证配置无效", "error", err)
 		os.Exit(1)
+	}
+	if authMode == "form" {
+		logger.Info("管理端会话策略",
+			"ttl", fmt.Sprintf("%dh", cfg.SessionTTLHours),
+			"idle", fmt.Sprintf("%dm", cfg.SessionIdleMinutes),
+			"rememberMe", fmt.Sprintf("%dd", cfg.RememberMeDays),
+			"trustedProxies", len(cfg.TrustedProxies))
 	}
 	adminServer := admin.New(st, cfg, started, activity, auth, logger)
 	// 后台改这两个参数时立刻推给对应组件，无需重启。

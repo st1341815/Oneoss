@@ -109,6 +109,14 @@
       const err = new Error((data && (data.error || data.message)) || `请求失败（HTTP ${res.status}）`);
       err.status = res.status;
       err.data = data;
+      // 会话过期（空闲超时）或敏感操作要求重新登录：回到登录页，
+      // 避免用户只看到一条 toast、以为操作成功。启动阶段的 401 不处理，
+      // 由 bootApp 自己决定渲染登录页还是提示。
+      if (data && (data.code === "reauth" || data.code === "unauthorized") &&
+          state.session && state.session.authed) {
+        state.session = null;
+        renderLogin(data.error || "登录状态已过期，请重新登录");
+      }
       throw err;
     }
     return data;
@@ -1179,7 +1187,7 @@ TLS             局域网 http，公网请使用 https 反代`,
               <div class="field">
                 <label for="pwd-new">新密码</label>
                 <input id="pwd-new" name="new" type="password" autocomplete="new-password" minlength="12" required>
-                <div class="help">至少 12 位。修改后所有会话立即失效，需要重新登录。</div>
+                <div class="help">至少 8 位。修改后所有会话立即失效，需要重新登录。</div>
               </div>
               <div class="field">
                 <label for="pwd-confirm">确认新密码</label>
@@ -2203,8 +2211,8 @@ const url = await getSignedUrl(
           show("两次输入的新密码不一致", false);
           return;
         }
-        if (newPass.length < 12) {
-          show("新密码至少 12 位", false);
+        if (newPass.length < 8) {
+          show("新密码至少 8 位", false);
           return;
         }
         try {
@@ -2323,6 +2331,10 @@ const url = await getSignedUrl(
           <label for="login-pass">密码</label>
           <input id="login-pass" name="password" type="password" autocomplete="current-password" required autofocus>
         </div>
+        <label class="remember" for="login-remember">
+          <input id="login-remember" name="remember" type="checkbox">
+          <span>记住我（7 天内免登录，仅限私人设备）</span>
+        </label>
         <button class="btn btn-primary login-submit" type="submit">登录</button>
         <div class="login-error" id="login-error" hidden></div>
       </form>
@@ -2344,6 +2356,7 @@ const url = await getSignedUrl(
           body: {
             username: String(form.username.value || "").trim(),
             password: String(form.password.value || ""),
+            remember: Boolean(form.remember && form.remember.checked),
           },
         });
         location.reload();

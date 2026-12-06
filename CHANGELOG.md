@@ -2,6 +2,54 @@
 
 本项目的版本号与提交信息严格对应：每个改动都带版本号，不产生无版本的中间产物。
 
+## v1.2.4 · 管理端会话与登录安全加固
+
+针对「登录一次、几天不用再输密码」的默认行为做收敛：**默认不再发 7 天持久
+Cookie**，改成 12 小时绝对过期 + 30 分钟空闲超时；只有登录页显式勾选「记住我」
+才发 7 天 Cookie。
+
+### 安全修复
+
+- **会话策略**：新增 `OSS_SESSION_TTL_HOURS`（默认 12）、
+  `OSS_SESSION_IDLE_MINUTES`（默认 30，0 关闭）、`OSS_REMEMBER_ME_DAYS`
+  （默认 7）。空闲超时按最后一次请求滑动，绝对过期不续期；
+  勾选「记住我」的会话不套用空闲超时，否则「7 天内免登录」名不副实。
+- **敏感操作二次确认**：创建/修改/删除访问密钥、创建/改绑/删除存储桶、
+  修改设置，要求登录时间在 `OSS_REAUTH_MINUTES`（默认 15）分钟内；
+  超时返回 `403 {"code":"reauth"}`，前端回到登录页。
+- **防爆破修复**：失败计数不再无条件相信客户端可写的
+  `X-Forwarded-For` 第一跳。只有来源命中 `OSS_TRUSTED_PROXIES`（loopback
+  默认受信）时才读取 XFF，并取代理追加的最后一跳；未配置代理时按
+  `RemoteAddr` 计数。此前每次换一个 XFF 就能绕过 5 次锁定。
+- **失败计数表加上限**（4096 条）并定期清理，防止伪造随机 XFF 撑爆内存。
+- **初次密码校验**：form 模式 `InitPassword` 也执行 8 位下限，不再允许
+  `OSS_ADMIN_PASSWORD=123` 静默上线（basic 模式行为不变）。
+- **gateway + TCP 禁配**：`OSS_ADMIN_AUTH=gateway` 同时设置
+  `OSS_ADMIN_ADDR` 时直接拒绝启动，避免伪造 `X-Trim-Isadmin` 头绕过认证。
+- **CSRF 纵深**：状态变更接口校验 `Origin` 与 `Host` 一致；带 body 的
+  写接口要求 `application/json`（multipart 上传除外）。
+- **安全响应头**：`Content-Security-Policy`（`script-src 'self'`、
+  `frame-ancestors 'self'`，可用 `OSS_CSP_FRAME_ANCESTORS` 覆盖）、
+  `Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。
+  主题初始化脚本从 `index.html` 内联移到 `assets/theme.js`，以保持 CSP 严格。
+- **Secure Cookie**：只在直连 TLS 或受信代理声明 `X-Forwarded-Proto: https`
+  时加 `Secure`；反代终结 TLS 可用 `OSS_ADMIN_FORCE_SECURE=1` 强制。
+
+### 行为变化
+
+- 不勾选「记住我」时下发会话 Cookie，关浏览器即失效（服务端仍受 12 小时约束）。
+- 登录页新增「记住我（7 天内免登录，仅限私人设备）」复选框，默认不勾选。
+- 空闲超过 30 分钟需要重新登录；管理端长时间挂着不动会看到登录页。
+- 密码长度下限统一为 8 位（form 初始密码 / 改密码 / basic 模式一致）。
+
+### 验证
+
+- `go test ./...` 全绿；新增会话空闲/绝对过期、记住我 Cookie、XFF 伪造与
+  受信代理最后一跳、Origin 拒绝、安全头、reauth、非 JSON 写请求、
+  gateway+TCP 拒绝启动等回归用例。
+- 本地起 1.2.4 二进制实测：不勾选记住我时 `Set-Cookie` 无 `Expires`；
+  勾选后为 7 天；伪造 XFF 第 6 次仍 429。
+
 ## v1.2.3 · 修复流式分块签名，mc / Java SDK 可上传
 
 用 `mc` 或任何走 SigV4 分块签名的客户端连 HTTP endpoint 上传，一律报

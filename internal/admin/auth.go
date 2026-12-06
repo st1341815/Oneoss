@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"oneoss/internal/store"
 )
@@ -17,7 +18,9 @@ type Identity struct {
 	Name  string
 	UID   string
 	Admin bool
-	Via   string // basic | token | gateway
+	Via   string // basic | token | gateway | session
+	// LoginAt 仅 session 模式有值：敏感操作据此判断登录是否过久。
+	LoginAt time.Time
 }
 
 // ctxKey 用于把已认证身份传给下游 handler，避免重复认证。
@@ -44,13 +47,20 @@ type Authenticator interface {
 // AuthConfig 是 NewAuthenticator 的入参，从 config.Config 映射过来，
 // 避免 admin 包反向依赖 config 的具体字段名。
 type AuthConfig struct {
-	Mode     string // basic | token | gateway
+	Mode     string // basic | token | gateway | form
 	User     string
 	Password string
 	Token    string
 	// DevMode 仅 gateway 模式使用：loopback 请求视为开发管理员。
 	// Docker 版在 main 里会拒绝 DevMode，见 main.go 的容器检测。
 	DevMode bool
+
+	// ---- 表单会话策略（仅 form 模式）
+	SessionTTL        time.Duration // 绝对过期，默认 12h
+	SessionIdle       time.Duration // 无操作超时，0 表示关闭
+	RememberTTL       time.Duration // 「记住我」持久期限，默认 7d
+	TrustedProxies    []string      // 允许提供 X-Forwarded-* 的代理 IP / CIDR
+	ForceSecureCookie bool          // 反代已终结 TLS 时强制 Secure
 }
 
 // ---- basic：Docker 版默认
@@ -135,13 +145,13 @@ func NewAuthenticator(cfg AuthConfig, st *store.Store) (Authenticator, error) {
 		if st == nil {
 			return nil, errors.New("form 认证需要数据存储")
 		}
-		return newFormAuth(st), nil
+		return newFormAuth(st, cfg)
 	case "basic":
 		if cfg.User == "" {
 			return nil, errors.New("管理端用户名不能为空")
 		}
-		if len(cfg.Password) < 12 {
-			return nil, errors.New("管理端密码至少 12 位")
+		if len(cfg.Password) < minPasswordLen {
+			return nil, errors.New("管理端密码至少 8 位")
 		}
 		return basicAuth{user: cfg.User, pass: cfg.Password}, nil
 	case "token":
